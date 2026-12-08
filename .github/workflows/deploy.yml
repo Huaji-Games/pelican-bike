@@ -99,6 +99,29 @@ jobs:
           set -euo pipefail
           cd "${DEPLOY_PATH}"
 
+          # Non-interactive SSH sessions don't source ~/.bashrc / ~/.profile,
+          # so a Node.js installed via nvm/volta/asdf/fnm is not on PATH.
+          if ! command -v node >/dev/null 2>&1; then
+            for dir in \
+              "${HOME}/.volta/bin" \
+              "${HOME}/.asdf/shims" \
+              "${HOME}/.local/share/fnm/aliases/default/bin"; do
+              [ -d "${dir}" ] && PATH="${dir}:${PATH}"
+            done
+            export PATH
+            if [ -s "${HOME}/.nvm/nvm.sh" ]; then
+              # shellcheck disable=SC1091
+              set +u
+              . "${HOME}/.nvm/nvm.sh" >/dev/null 2>&1 || true
+              set -u
+            fi
+          fi
+          if ! command -v node >/dev/null 2>&1; then
+            echo "node was not found on the server. PATH=${PATH}" >&2
+            echo "Install Node.js 22+ or make it available to non-interactive SSH shells." >&2
+            exit 1
+          fi
+
           NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
           if [ "${NODE_MAJOR}" -lt 22 ]; then
             echo "Node.js 22+ is required on the server, found $(node -v)" >&2
