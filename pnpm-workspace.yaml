@@ -1,0 +1,11 @@
+packages:
+  - src/shared
+  - src/backend
+  - src/frontend
+
+allowBuilds:
+  '@parcel/watcher': true
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - '@sveltejs/kit@3.5.1'

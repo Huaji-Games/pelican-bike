@@ -144,7 +144,7 @@ flowchart TD
 
 | 模块 | 技术 | 用途 |
 |---|---|---|
-| Web UI | React + Vite + TypeScript + SCSS | 首页、大厅、HUD、结算 |
+| Web UI | SvelteKit（SSG）+ Svelte 5 + Vite + TypeScript + SCSS | 首页、大厅、HUD、结算 |
 | 游戏渲染 | Phaser | 场景、摄像机、精灵、动画、粒子、音效 |
 | 权威物理 | Matter.js（服务端独立运行） | 刚体、约束、碰撞、地形 |
 | 服务端 | Node.js + TypeScript + Express | HTTP、健康检查、房间管理 |
@@ -160,7 +160,7 @@ flowchart TD
 
 ```text
 pelicant-ride/
-  package.json             # npm workspaces
+  package.json             # pnpm workspaces
   client/
     src/
       pages/               # Home, Lobby, Game, Result

@@ -1,3 +1,4 @@
+import { browser } from '$app/env';
 import { io, type Socket } from 'socket.io-client';
 import type {
   AckResult,
@@ -7,13 +8,22 @@ import type {
 
 export type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
-export const socket: GameSocket = io({
-  autoConnect: true,
-  transports: ['websocket'],
-  reconnection: true,
-  reconnectionDelay: 500,
-  reconnectionDelayMax: 4000,
-});
+let instance: GameSocket | null = null;
+
+/**
+ * Lazily created so the SvelteKit prerender step never touches the network.
+ */
+export function getSocket(): GameSocket {
+  if (!browser) throw new Error('socket is only available in the browser');
+  instance ??= io({
+    autoConnect: true,
+    transports: ['websocket'],
+    reconnection: true,
+    reconnectionDelay: 500,
+    reconnectionDelayMax: 4000,
+  });
+  return instance;
+}
 
 export function request<T>(emit: (ack: (res: AckResult<T>) => void) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {

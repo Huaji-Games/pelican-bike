@@ -1,7 +1,7 @@
 // End-to-end smoke test: three socket.io clients create a room, pick roles,
 // ready up, start a match, pedal/jump, and expect a win.
 //
-// Usage: start the server, then `npm run smoke`.
+// Usage: start the server, then `pnpm smoke`.
 import { io } from 'socket.io-client';
 
 const URL = process.env.SMOKE_URL ?? 'http://127.0.0.1:3001';

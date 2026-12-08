@@ -3,18 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "src/shared",
-    "src/backend",
-    "src/frontend"
-  ],
+  "packageManager": "pnpm@12.8.1",
   "scripts": {
-    "dev:server": "npm --workspace @pelicant/backend run dev",
-    "dev:web": "npm --workspace @pelicant/frontend run dev",
-    "build": "npm --workspace @pelicant/backend run build && npm --workspace @pelicant/frontend run build",
-    "start": "npm --workspace @pelicant/backend run start",
+    "dev:server": "pnpm --filter @pelicant/backend run dev",
+    "dev:web": "pnpm --filter @pelicant/frontend run dev",
+    "build": "pnpm --filter @pelicant/backend run build && pnpm --filter @pelicant/frontend run build",
+    "start": "pnpm --filter @pelicant/backend run start",
     "smoke": "node scripts/smoke.mjs",
-    "typecheck": "npm --workspace @pelicant/backend run typecheck && npm --workspace @pelicant/frontend run typecheck"
+    "typecheck": "pnpm --filter @pelicant/backend run typecheck && pnpm --filter @pelicant/frontend run typecheck"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
   },
   "engines": {
     "node": ">=22"

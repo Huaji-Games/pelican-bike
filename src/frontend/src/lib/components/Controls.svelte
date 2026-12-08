@@ -1,0 +1,154 @@
+<script lang="ts">
+  import type { InputAction, Role } from '@pelicant/shared';
+
+  let {
+    role,
+    canJump,
+    onAction,
+  }: {
+    role: Role | '';
+    canJump: boolean;
+    onAction: (action: InputAction, pressed: boolean) => void;
+  } = $props();
+
+  const held = new Set<InputAction>();
+  let heldView = $state<InputAction[]>([]);
+
+  function sync(): void {
+    heldView = [...held];
+  }
+
+  function press(action: InputAction): void {
+    if (held.has(action)) return;
+    held.add(action);
+    onAction(action, true);
+    sync();
+  }
+
+  function release(action: InputAction): void {
+    if (!held.delete(action)) return;
+    onAction(action, false);
+    sync();
+  }
+
+  function releaseAll(): void {
+    for (const action of [...held]) release(action);
+  }
+
+  function down(event: PointerEvent, action: InputAction): void {
+    event.preventDefault();
+    (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
+    press(action);
+  }
+
+  $effect(() => {
+    const map: Record<string, InputAction> = {};
+    if (role === 'feet') map['Space'] = 'pedal';
+    if (role === 'beak') map['Space'] = 'jump';
+    if (role === 'body') {
+      map['KeyA'] = 'leanLeft';
+      map['KeyD'] = 'leanRight';
+      map['ArrowLeft'] = 'leanLeft';
+      map['ArrowRight'] = 'leanRight';
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = map[event.code];
+      if (!action) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      press(action);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      const action = map[event.code];
+      if (!action) return;
+      event.preventDefault();
+      release(action);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', releaseAll);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseAll);
+      document.removeEventListener('visibilitychange', releaseAll);
+      releaseAll();
+    };
+  });
+
+  // Re-send held state so the server's stale-input timeout never fires while a
+  // key is genuinely held down.
+  $effect(() => {
+    const send = onAction;
+    const id = window.setInterval(() => {
+      for (const action of held) {
+        if (action !== 'jump') send(action, true);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  });
+</script>
+
+<div class="controls">
+  {#if role === 'feet'}
+    <button
+      class="control-btn{heldView.includes('pedal') ? ' held' : ''}"
+      onpointerdown={(event) => down(event, 'pedal')}
+      onpointerup={() => release('pedal')}
+      onpointercancel={() => release('pedal')}
+      onlostpointercapture={() => release('pedal')}
+      oncontextmenu={(event) => event.preventDefault()}
+    >
+      踩踏
+      <small>按住加速</small>
+    </button>
+  {/if}
+
+  {#if role === 'body'}
+    <button
+      class="control-btn{heldView.includes('leanLeft') ? ' held' : ''}"
+      onpointerdown={(event) => down(event, 'leanLeft')}
+      onpointerup={() => release('leanLeft')}
+      onpointercancel={() => release('leanLeft')}
+      onlostpointercapture={() => release('leanLeft')}
+      oncontextmenu={(event) => event.preventDefault()}
+    >
+      后仰
+      <small>A / ←</small>
+    </button>
+    <button
+      class="control-btn{heldView.includes('leanRight') ? ' held' : ''}"
+      onpointerdown={(event) => down(event, 'leanRight')}
+      onpointerup={() => release('leanRight')}
+      onpointercancel={() => release('leanRight')}
+      onlostpointercapture={() => release('leanRight')}
+      oncontextmenu={(event) => event.preventDefault()}
+    >
+      前倾
+      <small>D / →</small>
+    </button>
+  {/if}
+
+  {#if role === 'beak'}
+    <button
+      class="control-btn{heldView.includes('jump') ? ' held' : ''}"
+      disabled={!canJump}
+      onpointerdown={(event) => down(event, 'jump')}
+      onpointerup={() => release('jump')}
+      onpointercancel={() => release('jump')}
+      onlostpointercapture={() => release('jump')}
+      oncontextmenu={(event) => event.preventDefault()}
+    >
+      戳地跳
+      <small>{canJump ? 'Space' : '冷却中'}</small>
+    </button>
+  {/if}
+
+  {#if !role}
+    <span class="subtle">未分配角色</span>
+  {/if}
+</div>

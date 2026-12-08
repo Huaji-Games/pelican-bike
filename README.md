@@ -16,7 +16,7 @@
 - 脚踩踏、身体前后倾、嘴戳地跳跃
 - 雪崩追赶、检查点重置、翻车计数、胜负结算、再来一局
 - 断线 15 秒重连宽限与 `session:resume`
-- React + Phaser 渲染，桌面键盘和手机触控按钮
+- SvelteKit SSG + Phaser 渲染，桌面键盘和手机触控按钮
 - 一条手工赛道 `mountain-01`
 
 美术、音效、完整调参尚未开始；物理手感仍是原型值。
@@ -25,11 +25,11 @@
 
 | 层 | 技术 |
 |---|---|
-| 前端 | React 19 + Vite + TypeScript + SCSS + Phaser 3 |
+| 前端 | SvelteKit 3（adapter-static SSG）+ Svelte 5 + Vite + TypeScript + SCSS + Phaser 3 |
 | 网络 | Socket.IO v4 |
 | 服务端 | Node.js 22+ + TypeScript + Fastify |
 | 权威物理 | Matter.js（服务端独立运行） |
-| 共享类型 | `src/shared` npm workspace |
+| 共享类型 | `src/shared` pnpm workspace |
 | 数据 | 内存 Map，无数据库 |
 
 ### 关于后端选型
@@ -42,20 +42,20 @@
 
 ## 快速开始
 
-要求 Node.js 22+（本仓库开发时使用 Node 26 LTS）。
+要求 Node.js 22+ 和 pnpm（本仓库使用 pnpm 12；可用 `corepack enable` 自动匹配 `packageManager` 版本）。
 
 ```bash
-npm install
+pnpm install
 ```
 
 开两个终端：
 
 ```bash
 # 终端 1：后端，监听 3001
-npm run dev:server
+pnpm dev:server
 
 # 终端 2：前端，监听 5173，/api 与 /socket.io 代理到 3001
-npm run dev:web
+pnpm dev:web
 ```
 
 打开 <http://localhost:5173>，用三个浏览器窗口（或无痕窗口）分别创建 / 加入房间。
@@ -63,8 +63,8 @@ npm run dev:web
 ### 生产构建
 
 ```bash
-npm run build   # 构建后端 dist + 前端 dist
-npm start       # 单进程监听 3001，同时提供静态页面、API 和 WebSocket
+pnpm build   # 构建后端 dist + 前端 dist
+pnpm start   # 单进程监听 3001，同时提供静态页面、API 和 WebSocket
 ```
 
 打开 <http://localhost:3001>。前端产物由 Fastify 直接托管，同源，无 CORS 问题。
@@ -106,12 +106,15 @@ pelicant-bike/
           handlers.ts         # Socket.IO 事件与参数校验
     frontend/
       src/
-        pages/                # Home / Lobby / Game / Result
-        components/           # Hud / Controls
-        game/GameScene.ts     # Phaser 渲染与快照插值
-        net/socket.ts         # Socket.IO 客户端 + ACK Promise
-        state/GameProvider.tsx
+        routes/               # Home / Lobby / Game / Result（SvelteKit SSG）
+        lib/
+          components/         # Hud / Controls
+          game/GameScene.ts   # Phaser 渲染与快照插值
+          net/socket.ts       # Socket.IO 客户端 + ACK Promise
+          state/game.ts       # Svelte store 与所有游戏操作
         styles/global.scss
+      static/                 # favicon 等静态资源
+      dist/                   # 预渲染产物（Fastify 托管）
 ```
 
 ## 网络与同步
@@ -157,12 +160,12 @@ ACK 统一为 `{ ok: true, data }` 或 `{ ok: false, code, message }`。
 ## 测试
 
 ```bash
-npm run typecheck
-npm run build
-npm run smoke   # 需要先启动服务端
+pnpm typecheck
+pnpm build
+pnpm smoke   # 需要先启动服务端
 ```
 
-`npm run smoke` 会模拟三个客户端完成建房、选角、准备、开始，并自动踩踏/过沟，期望拿到 `win`。
+`pnpm smoke` 会模拟三个客户端完成建房、选角、准备、开始，并自动踩踏/过沟，期望拿到 `win`。
 
 ## 已知限制 / 下一步
 

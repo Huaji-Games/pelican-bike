@@ -37,11 +37,21 @@ if (existsSync(config.webDist)) {
   await app.register(fastifyStatic, {
     root: config.webDist,
     prefix: '/',
+    // SvelteKit's static adapter writes `lobby.html`, `game.html`, etc.
+    // Resolve extensionless URLs such as `/lobby` to those files.
+    extensions: ['html'],
   });
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith('/api') || request.url.startsWith('/socket.io')) {
       return reply.code(404).send({ error: 'not_found' });
+    }
+    const [pathname, query] = request.url.split('?');
+    if (pathname && pathname.length > 1 && pathname.endsWith('/')) {
+      // The static adapter writes flat files (e.g. `lobby.html`), so keep
+      // canonical URLs slash-free.
+      const target = pathname.slice(0, -1);
+      return reply.redirect(query ? `${target}?${query}` : target, 308);
     }
     return reply.sendFile('index.html');
   });
