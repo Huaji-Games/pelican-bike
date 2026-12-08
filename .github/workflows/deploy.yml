@@ -117,7 +117,7 @@ jobs:
             fi
           fi
           if ! command -v node >/dev/null 2>&1; then
-            echo "node was not found on the server. PATH=${PATH}" >&2
+            echo "node was not found on the server." >&2
             echo "Install Node.js 22+ or make it available to non-interactive SSH shells." >&2
             exit 1
           fi
@@ -148,21 +148,23 @@ jobs:
           if ! command -v pm2 >/dev/null 2>&1; then
             npm install -g pm2
           fi
+          # Never print pm2's process table to the public Actions log: it lists
+          # every app running under this user. Keep deployment output quiet.
           PORT="${APP_PORT}" HOST="${APP_HOST}" WEB_DIST="${DEPLOY_PATH}/src/frontend/dist" \
-            pm2 startOrReload ecosystem.config.cjs --update-env
-          pm2 save
+            pm2 startOrReload ecosystem.config.cjs --update-env >/dev/null 2>&1
+          pm2 save >/dev/null 2>&1
 
           # Wait for the app to answer its health endpoint.
           for attempt in $(seq 1 15); do
             if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then
               echo "Health check passed on port ${APP_PORT}"
-              pm2 describe pelicant | sed -n '1,12p'
               exit 0
             fi
             sleep 1
           done
 
-          echo "Health check failed on port ${APP_PORT}" >&2
-          pm2 logs pelicant --lines 50 --nostream || true
+          # Do not dump application logs here: this workflow runs in a public
+          # repository. Inspect them over SSH with `pm2 logs pelicant`.
+          echo "Health check failed on port ${APP_PORT}. Check 'pm2 logs pelicant' on the server." >&2
           exit 1
           REMOTE
