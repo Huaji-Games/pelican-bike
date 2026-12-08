@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import type { BikeSnapshot, GameMap, GameSnapshot } from '@pelicant/shared';
-import { socket } from '../net/socket';
+import { getSocket, type GameSocket } from '#lib/net/socket.ts';
 
 const WHEEL_RADIUS = 24;
 const WHEEL_BASE = 110;
@@ -24,6 +24,7 @@ export class GameScene extends Phaser.Scene {
   private prev: GameSnapshot | null = null;
   private curr: GameSnapshot | null = null;
   private receivedAt = 0;
+  private socket: GameSocket | null = null;
 
   private readonly onState = (snapshot: GameSnapshot): void => {
     this.prev = this.curr;
@@ -44,9 +45,10 @@ export class GameScene extends Phaser.Scene {
     this.bikeGfx = this.add.graphics().setDepth(10);
     this.cameras.main.setBounds(0, 0, this.map.finishX + 900, 1200);
 
-    socket.on('game:state', this.onState);
+    this.socket = getSocket();
+    this.socket.on('game:state', this.onState);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      socket.off('game:state', this.onState);
+      this.socket?.off('game:state', this.onState);
     });
 
     const initial = this.registry.get('snapshot') as GameSnapshot | null;

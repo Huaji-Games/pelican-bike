@@ -1,0 +1,109 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { get } from 'svelte/store';
+  import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';
+  import Hud from '#lib/components/Hud.svelte';
+  import { getSocket } from '#lib/net/socket.ts';
+  import { finish, room, sessionReady, snapshot } from '#lib/state/game.ts';
+
+  let container = $state<HTMLDivElement | null>(null);
+  let map = $state<GameMap | null>(null);
+  let mapError = $state<string | null>(null);
+  let seq = 0;
+  let game: import('phaser').Game | null = null;
+
+  onMount(() => {
+    let cancelled = false;
+    fetch(`/api/maps/${DEFAULT_MAP_ID}`)
+      .then((res) => {
+        if (!res.ok) throw new Error('赛道加载失败');
+        return res.json() as Promise<GameMap>;
+      })
+      .then((data) => {
+        if (!cancelled) map = data;
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) mapError = err instanceof Error ? err.message : '赛道加载失败';
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    if (!$sessionReady) return;
+    const current = $room;
+    if (!current) {
+      goto('/');
+    } else if (current.phase === 'lobby') {
+      goto('/lobby');
+    }
+  });
+
+  $effect(() => {
+    if ($finish) goto('/result');
+  });
+
+  $effect(() => {
+    const currentMap = map;
+    const parent = container;
+    if (!currentMap || !parent) return;
+
+    let disposed = false;
+    void (async () => {
+      try {
+        const [{ default: Phaser }, { GameScene }] = await Promise.all([
+          import('phaser'),
+          import('#lib/game/GameScene.ts'),
+        ]);
+        if (disposed) return;
+
+        const instance = new Phaser.Game({
+          type: Phaser.AUTO,
+          parent,
+          backgroundColor: '#050914',
+          scale: {
+            mode: Phaser.Scale.RESIZE,
+            width: window.innerWidth,
+            height: window.innerHeight,
+          },
+          render: { antialias: true },
+          scene: [GameScene],
+        });
+        instance.registry.set('map', currentMap);
+        const initial = get(snapshot);
+        if (initial) instance.registry.set('snapshot', initial);
+        game = instance;
+      } catch (err) {
+        mapError = err instanceof Error ? err.message : '游戏渲染初始化失败';
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      game?.destroy(true);
+      game = null;
+    };
+  });
+
+  function send(action: InputAction, pressed: boolean): void {
+    seq += 1;
+    getSocket().emit('game:input', { seq, action, pressed });
+  }
+</script>
+
+<div class="game-page">
+  <div class="game-canvas" bind:this={container}></div>
+
+  {#if mapError}
+    <div class="page">
+      <div class="panel center">
+        <p class="subtle">{mapError}</p>
+        <button class="btn btn-ghost" onclick={() => goto('/lobby')}>返回大厅</button>
+      </div>
+    </div>
+  {/if}
+
+  <Hud onAction={send} />
+</div>
