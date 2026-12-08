@@ -1,0 +1,145 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  # Defaults match the project owner's server. Override with repository
+  # variables (Settings → Secrets and variables → Actions → Variables).
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '' }}
+  APP_PORT: ${{ vars.DEPLOY_PORT || '3210' }}
+  APP_HOST: ${{ vars.DEPLOY_HOST_BIND || '127.0.0.1' }}
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_PRIVATE_KEY}" ]; then
+            echo "::error::Missing secret SSH_PRIVATE_KEY"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if [ -n "${SSH_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "${SSH_PORT}" -H "${TARGET_HOST}" >> ~/.ssh/known_hosts
+          fi
+
+      - name: Upload build
+        env:
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST || '' }}
+          TARGET_USER: ${{ secrets.DEPLOY_USER || '' }}
+        run: |
+          set -euo pipefail
+          TARGET="${TARGET_USER}@${TARGET_HOST}"
+          # Make sure the deploy directory exists before rsync writes into it.
+          ssh -p "${SSH_PORT}" "${TARGET}" "mkdir -p '${DEPLOY_PATH}'"
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='*.log' \
+            --exclude='logs/' \
+            -e "ssh -p ${SSH_PORT}" \
+            ./ "${TARGET}:${DEPLOY_PATH}/"
+
+      - name: Install dependencies and reload PM2
+        env:
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST || '' }}
+          TARGET_USER: ${{ secrets.DEPLOY_USER || '' }}
+        run: |
+          set -euo pipefail
+          TARGET="${TARGET_USER}@${TARGET_HOST}"
+          REMOTE_ENV="DEPLOY_PATH=$(printf %q "${DEPLOY_PATH}") APP_PORT=$(printf %q "${APP_PORT}") APP_HOST=$(printf %q "${APP_HOST}")"
+          ssh -p "${SSH_PORT}" "${TARGET}" "${REMOTE_ENV} bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_PATH}"
+
+          NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+          if [ "${NODE_MAJOR}" -lt 22 ]; then
+            echo "Node.js 22+ is required on the server, found $(node -v)" >&2
+            exit 1
+          fi
+
+          # Resolve pnpm without requiring a manual install on the server.
+          # Prefer corepack so the exact version pinned in packageManager is used.
+          export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+          if command -v corepack >/dev/null 2>&1; then
+            corepack enable --install-directory "${HOME}/.local/bin" pnpm >/dev/null 2>&1 || true
+            export PATH="${HOME}/.local/bin:${PATH}"
+          fi
+          if ! command -v pnpm >/dev/null 2>&1; then
+            PNPM_VERSION="$(node -p "require('./package.json').packageManager?.split('@')[1] || 'latest'")"
+            npm install -g "pnpm@${PNPM_VERSION}"
+          fi
+
+          # Only the backend (and the shared workspace package it depends on)
+          # needs production dependencies at runtime. The frontend is static
+          # output served by Fastify, so its dependencies can be skipped.
+          pnpm install --prod --frozen-lockfile --filter '@pelicant/backend...'
+
+          if ! command -v pm2 >/dev/null 2>&1; then
+            npm install -g pm2
+          fi
+          PORT="${APP_PORT}" HOST="${APP_HOST}" WEB_DIST="${DEPLOY_PATH}/src/frontend/dist" \
+            pm2 startOrReload ecosystem.config.cjs --update-env
+          pm2 save
+
+          # Wait for the app to answer its health endpoint.
+          for attempt in $(seq 1 15); do
+            if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then
+              echo "Health check passed on port ${APP_PORT}"
+              pm2 describe pelicant | sed -n '1,12p'
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Health check failed on port ${APP_PORT}" >&2
+          pm2 logs pelicant --lines 50 --nostream || true
+          exit 1
+          REMOTE
