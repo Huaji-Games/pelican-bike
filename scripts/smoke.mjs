@@ -4,7 +4,10 @@
 // Usage: start the server, then `pnpm smoke`.
 import { io } from 'socket.io-client';
 
-const URL = process.env.SMOKE_URL ?? 'http://127.0.0.1:3001';
+const URL =
+  process.env.SMOKE_URL ??
+  process.env.BACKEND_URL ??
+  `http://127.0.0.1:${process.env.PORT ?? 3001}`;
 const TIMEOUT_MS = 35_000;
 
 const log = (...args) => console.log('[smoke]', ...args);

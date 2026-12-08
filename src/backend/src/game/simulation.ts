@@ -12,11 +12,6 @@ export interface SimInput {
 
 export type MatchOutcome = { result: 'win' | 'lose'; reason: string };
 
-interface Vec {
-  x: number;
-  y: number;
-}
-
 /**
  * Server-authoritative bike powered by Matter.js.
  *

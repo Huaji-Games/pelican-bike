@@ -1,7 +1,17 @@
 <script lang="ts">
-  import { ROLE_META, type InputAction } from '@pelicant/shared';
-  import { countdown, connected, me, room, snapshot } from '#lib/state/game.ts';
+  import { goto } from '$app/navigation';
+  import { ROLE_META, type InputAction, type Role } from '@pelicant/shared';
+  import {
+    countdown,
+    connected,
+    leaveRoom,
+    leavingRoom,
+    me,
+    room,
+    snapshot,
+  } from '#lib/state/game.ts';
   import Controls from './Controls.svelte';
+  import RoleGlyph from './RoleGlyph.svelte';
 
   let {
     onAction,
@@ -14,9 +24,38 @@
     $snapshot ? Math.max(0, $snapshot.bike.x - $snapshot.chaseX) : 0,
   );
   const seconds = $derived((($snapshot?.elapsedMs ?? 0) / 1000).toFixed(1));
+  // The sim runs in px/s; ~0.025 m per px puts the top speed near 38 km/h.
+  const kmh = $derived(Math.max(0, Math.round((bike?.speed ?? 0) * 0.09)));
   const progress = $derived(Math.min(100, Math.max(0, ($snapshot?.progress ?? 0) * 100)));
-  const danger = $derived(chaseGap < 400);
-  const role = $derived($me?.role ?? '');
+  const danger = $derived($snapshot ? chaseGap < 420 : false);
+  const role = $derived<Role | ''>($me?.role ?? '');
+  const roleColor = $derived(role ? ROLE_META[role].color : 'var(--c-ink-soft)');
+
+  // How much of the course the avalanche has already swallowed. The red mass
+  // creeps toward the pelican as the gap closes, which reads faster than a number.
+  const chasePct = $derived(
+    Math.max(0, Math.min(progress, progress - Math.min(30, chaseGap / 90))),
+  );
+
+  function mateActive(who: Role | ''): boolean {
+    if (!who) return false;
+    const activity = $snapshot?.activity;
+    if (!activity) return false;
+    if (who === 'feet') return activity.feet;
+    if (who === 'beak') return activity.beak;
+    return activity.body !== 0;
+  }
+
+  async function quit(): Promise<void> {
+    if ($leavingRoom) return;
+    leavingRoom.set(true);
+    try {
+      await goto('/');
+    } finally {
+      await leaveRoom();
+      leavingRoom.set(false);
+    }
+  }
 
   $effect(() => {
     const current = $countdown;
@@ -37,62 +76,67 @@
   {@const currentRoom = $room}
   <div class="hud">
     <div class="hud-top">
-      <div class="hud-card">
-        <div class="hud-stats">
-          <div>
-            <b>{role ? ROLE_META[role].label : '观众'}</b>
-            你的角色
-          </div>
-          <div>
-            <b>{Math.round(bike?.speed ?? 0)}</b>
-            px/s
-          </div>
-          <div>
-            <b>{seconds}s</b>
-            用时
-          </div>
-          <div>
-            <b>{$snapshot?.crashCount ?? 0}</b>
-            翻车
-          </div>
+      <div class="rider-card" style:--role={roleColor}>
+        <span class="rider-role">{role ? ROLE_META[role].label : '观众'}</span>
+        <div class="rider-stat">
+          <b>{seconds}</b>
+          <span>s</span>
         </div>
-        <div class="progress-track">
-          <div class="progress-fill" style="width: {progress}%"></div>
-        </div>
-        <div class="chase-meter{danger ? ' danger' : ''}">
-          雪崩距离 {Math.round(chaseGap)} px {danger ? '· 快跑！' : ''}
+        <div class="rider-stat">
+          <b>{kmh}</b>
+          <span>km/h</span>
         </div>
       </div>
 
-      <div class="hud-card">
-        <div class="hud-stats">
-          <div>
-            <b>{progress.toFixed(0)}%</b>
-            赛道进度
+      <div class="track-strip{danger ? ' danger' : ''}" aria-hidden="true">
+        <span class="track-cap track-cap--chase">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M2.5 18.5 9 7.5l6.5 11z" stroke-linejoin="round" />
+            <path d="M13.5 18.5 18 10.5l4 8z" stroke-linejoin="round" />
+            <path d="m7 13.6 2 3.4 2-3.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+
+        <div class="track-bar">
+          <div class="track-rail">
+            <div class="track-fill" style="width: {progress}%"></div>
+            <div class="track-chase" style="width: {chasePct}%"></div>
           </div>
-          <div>
-            <b>{currentRoom.players.filter((p) => p.connected).length}/3</b>
-            在线
+          <div class="track-rider" style="left: {Math.min(98.5, Math.max(1.5, progress))}%">
+            <RoleGlyph role={role || 'feet'} color={roleColor} size={26} />
           </div>
         </div>
-        <div class="status-pill{$connected ? ' ready' : ''}" style="margin-top: 10px">
-          <span class="lamp"></span>
-          {$connected ? '已连接' : '重连中…'}
-        </div>
+
+        <span class="track-cap track-cap--finish">
+          <span class="chequer"></span>
+        </span>
+      </div>
+
+      <div class="hud-actions">
+        {#if !$connected}
+          <span class="reconnect-pill" role="status">
+            <span class="lamp"></span>
+            重连中…
+          </span>
+        {/if}
+        <button class="icon-btn" type="button" aria-label="退出对局" title="退出对局" onclick={quit}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" stroke-linecap="round" />
+            <path d="M10 8 6 12l4 4M6 12h10" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
     </div>
 
     <div class="hud-bottom">
-      <div style="display: grid; gap: 8px">
+      <div class="hud-left">
         {#if role === 'body'}
           <div class="status-pill">
             倾角
-            <span
-              style="width: 110px; height: 8px; border-radius: 99px; background: rgba(148,163,184,.25); position: relative; display: inline-block"
-            >
+            <span class="lean-track">
               <span
-                style="position: absolute; left: {50 +
-                  Math.min(50, Math.max(-50, (bike?.lean ?? 0) * 50))}%; top: -3px; width: 4px; height: 14px; border-radius: 2px; background: #6ee7b7; transform: translateX(-50%)"
+                class="lean-needle"
+                style="left: {50 + Math.min(50, Math.max(-50, (bike?.lean ?? 0) * 50))}%"
               ></span>
             </span>
           </div>
@@ -103,11 +147,19 @@
             {bike?.canJump ? '可以戳地' : '冷却 / 腾空'}
           </div>
         {/if}
-        <div class="status-pill">
-          队友：
-          {currentRoom.players
-            .map((p) => `${p.role ? ROLE_META[p.role].label : '待选'}·${p.nickname}`)
-            .join('  /  ')}
+
+        <div class="mate-pills">
+          {#each currentRoom.players as player (player.id)}
+            <div
+              class="mate-pill"
+              class:active={mateActive(player.role)}
+              class:offline={!player.connected}
+              style:--role={player.role ? ROLE_META[player.role].color : 'var(--c-ink-soft)'}
+            >
+              <span class="mate-key">{player.role ? ROLE_META[player.role].label : '待'}</span>
+              <span class="mate-name">{player.nickname}</span>
+            </div>
+          {/each}
         </div>
       </div>
 
@@ -116,7 +168,7 @@
 
     {#if currentRoom.phase === 'countdown'}
       <div class="countdown-overlay">
-        <div>
+        <div class="countdown-card">
           <div class="num">{remaining > 0 ? remaining : 'GO'}</div>
           <div class="label">准备好，三个人一起骑</div>
         </div>

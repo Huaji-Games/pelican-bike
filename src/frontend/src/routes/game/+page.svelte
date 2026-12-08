@@ -4,8 +4,10 @@
   import { get } from 'svelte/store';
   import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';
   import Hud from '#lib/components/Hud.svelte';
+  import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
   import { finish, room, sessionReady, snapshot } from '#lib/state/game.ts';
+  import { syncThemeColor } from '#lib/theme.ts';
 
   let container = $state<HTMLDivElement | null>(null);
   let map = $state<GameMap | null>(null);
@@ -15,6 +17,10 @@
 
   onMount(() => {
     let cancelled = false;
+
+    // Match the mobile browser chrome to the bright game sky.
+    const restoreTheme = syncThemeColor('--c-theme-game');
+
     fetch(`/api/maps/${DEFAULT_MAP_ID}`)
       .then((res) => {
         if (!res.ok) throw new Error('赛道加载失败');
@@ -28,6 +34,7 @@
       });
     return () => {
       cancelled = true;
+      restoreTheme();
     };
   });
 
@@ -62,7 +69,7 @@
         const instance = new Phaser.Game({
           type: Phaser.AUTO,
           parent,
-          backgroundColor: '#050914',
+          transparent: true,
           scale: {
             mode: Phaser.Scale.RESIZE,
             width: window.innerWidth,
@@ -97,13 +104,39 @@
   <div class="game-canvas" bind:this={container}></div>
 
   {#if mapError}
-    <div class="page">
-      <div class="panel center">
+    <div class="game-error">
+      <div class="error-card">
         <p class="subtle">{mapError}</p>
-        <button class="btn btn-ghost" onclick={() => goto('/lobby')}>返回大厅</button>
+        <button class="btn btn-ghost" use:press onclick={() => goto('/lobby')}>返回大厅</button>
       </div>
     </div>
   {/if}
 
   <Hud onAction={send} />
 </div>
+
+<style lang="scss">
+  .game-error {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: color-mix(in srgb, var(--c-sky-veil) 66%, transparent);
+    backdrop-filter: blur(6px);
+  }
+
+  .error-card {
+    display: grid;
+    justify-items: center;
+    gap: 18px;
+    width: min(420px, 100%);
+    padding: clamp(24px, 4vw, 34px);
+    border: 1px solid var(--c-edge);
+    border-radius: 16px;
+    background: var(--c-paper);
+    box-shadow: 6px 6px 0 var(--c-shadow);
+    text-align: center;
+  }
+</style>

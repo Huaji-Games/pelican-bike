@@ -10,9 +10,9 @@ export interface RoleMeta {
 }
 
 export const ROLE_META: Record<Role, RoleMeta> = {
-  feet: { label: '脚', short: 'P1', ability: '踩踏驱动，决定速度', color: '#7dd3fc' },
-  body: { label: '身体', short: 'P2', ability: '前倾后仰，控制平衡', color: '#6ee7b7' },
-  beak: { label: '嘴', short: 'P3', ability: '戳地跳跃，越过障碍', color: '#fbbf24' },
+  feet: { label: '脚', short: 'P1', ability: '踩踏驱动，决定速度', color: '#0284c7' },
+  body: { label: '身体', short: 'P2', ability: '前倾后仰，控制平衡', color: '#558b2f' },
+  beak: { label: '嘴', short: 'P3', ability: '戳地跳跃，越过障碍', color: '#b45309' },
 };
 
 export type RoomPhase = 'lobby' | 'countdown' | 'playing' | 'finished';
@@ -58,6 +58,12 @@ export interface BikeSnapshot {
   canJump: boolean;
 }
 
+export interface RoleActivity {
+  feet: boolean;
+  body: 'left' | 'right' | 0;
+  beak: boolean;
+}
+
 export interface GameSnapshot {
   matchId: string;
   tick: number;
@@ -68,6 +74,8 @@ export interface GameSnapshot {
   crashCount: number;
   elapsedMs: number;
   phase: RoomPhase;
+  /** Per-role input activity, used for the live teammate pills. */
+  activity?: RoleActivity;
 }
 
 export interface Countdown {

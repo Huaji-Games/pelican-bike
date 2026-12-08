@@ -14,7 +14,12 @@
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
+    "@chinese-fonts/dyh": "^3.0.0",
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "@pelicant/shared": "workspace:*",
+    "bits-ui": "^2.24.0",
+    "motion": "^15.0.1",
     "phaser": "^3.90.0",
     "socket.io-client": "^4.8.1"
   },

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { InputAction, Role } from '@pelicant/shared';
+  import { ROLE_META, type InputAction, type Role } from '@pelicant/shared';
 
   let {
     role,
@@ -10,6 +10,8 @@
     canJump: boolean;
     onAction: (action: InputAction, pressed: boolean) => void;
   } = $props();
+
+  const accent = $derived(role ? ROLE_META[role].color : 'var(--c-sky)');
 
   const held = new Set<InputAction>();
   let heldView = $state<InputAction[]>([]);
@@ -93,7 +95,7 @@
   });
 </script>
 
-<div class="controls">
+<div class="controls" style:--role={accent}>
   {#if role === 'feet'}
     <button
       class="control-btn{heldView.includes('pedal') ? ' held' : ''}"
@@ -104,7 +106,10 @@
       oncontextmenu={(event) => event.preventDefault()}
     >
       踩踏
-      <small>按住加速</small>
+      <span class="control-sub">
+        按住加速
+        <kbd class="keycap">Space</kbd>
+      </span>
     </button>
   {/if}
 
@@ -118,7 +123,10 @@
       oncontextmenu={(event) => event.preventDefault()}
     >
       后仰
-      <small>A / ←</small>
+      <span class="control-sub">
+        <kbd class="keycap">A</kbd>
+        <kbd class="keycap">←</kbd>
+      </span>
     </button>
     <button
       class="control-btn{heldView.includes('leanRight') ? ' held' : ''}"
@@ -129,7 +137,10 @@
       oncontextmenu={(event) => event.preventDefault()}
     >
       前倾
-      <small>D / →</small>
+      <span class="control-sub">
+        <kbd class="keycap">D</kbd>
+        <kbd class="keycap">→</kbd>
+      </span>
     </button>
   {/if}
 
@@ -144,7 +155,13 @@
       oncontextmenu={(event) => event.preventDefault()}
     >
       戳地跳
-      <small>{canJump ? 'Space' : '冷却中'}</small>
+      <span class="control-sub">
+        {#if canJump}
+          <kbd class="keycap">Space</kbd>
+        {:else}
+          冷却中
+        {/if}
+      </span>
     </button>
   {/if}
 

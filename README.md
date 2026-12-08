@@ -48,13 +48,14 @@
 pnpm install
 ```
 
-开两个终端：
+开两个终端（端口都可以通过环境变量覆盖，不必改代码）：
 
 ```bash
-# 终端 1：后端，监听 3001
+# 终端 1：后端，默认监听 3001（示例：PORT=8080 pnpm dev:server）
 pnpm dev:server
 
-# 终端 2：前端，监听 5173，/api 与 /socket.io 代理到 3001
+# 终端 2：前端，默认监听 5173；/api 与 /socket.io 代理到后端
+# 默认代理 http://127.0.0.1:3001，也会自动跟随后端 PORT
 pnpm dev:web
 ```
 
@@ -64,20 +65,40 @@ pnpm dev:web
 
 ```bash
 pnpm build   # 构建后端 dist + 前端 dist
-pnpm start   # 单进程监听 3001，同时提供静态页面、API 和 WebSocket
+pnpm start   # 单进程提供静态页面、API 和 WebSocket
 ```
 
-打开 <http://localhost:3001>。前端产物由 Fastify 直接托管，同源，无 CORS 问题。
+`pnpm start` 默认监听 `3001`，部署时直接指定端口即可：
+
+```bash
+PORT=8080 HOST=127.0.0.1 pnpm start
+```
+
+打开 <http://localhost:8080>。前端产物由 Fastify 直接托管，同源，无 CORS 问题。
 
 ### 环境变量
 
+**后端 / 生产**
+
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `PORT` | `3001` | 监听端口 |
-| `HOST` | `0.0.0.0` | 监听地址 |
+| `PORT` | `3001` | 后端监听端口；`0` 表示由系统分配空闲端口 |
+| `HOST` | `0.0.0.0` | 后端监听地址；放在 nginx 后面时建议 `127.0.0.1` |
 | `MAX_ROOMS` | `200` | 最大房间数 |
 | `ALLOWED_ORIGINS` | 空 | 逗号分隔的 Socket.IO 允许来源；空表示同源/本地开发 |
-| `WEB_DIST` | `src/frontend/dist` | 静态资源目录 |
+| `WEB_DIST` | `src/frontend/dist` | 静态资源目录，支持绝对路径或相对当前工作目录的路径 |
+
+**前端开发 / 冒烟测试**
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `FRONTEND_PORT` | `5173` | Vite 开发服务器端口 |
+| `FRONTEND_HOST` | 空 | Vite 开发服务器监听地址（空表示 Vite 默认） |
+| `BACKEND_URL` | 空 | 开发代理的完整后端地址，优先级最高 |
+| `BACKEND_PORT` | `PORT` 或 `3001` | 未设 `BACKEND_URL` 时，用该端口拼出代理地址 |
+| `SMOKE_URL` | 空 | 冒烟测试目标地址，未设时按 `BACKEND_URL` / `PORT` 推导 |
+
+前端开发变量也可写在 `src/frontend/.env.local` 中（Vite 自动读取）。
 
 ## 目录结构
 
@@ -108,8 +129,9 @@ pelicant-bike/
       src/
         routes/               # Home / Lobby / Game / Result（SvelteKit SSG）
         lib/
-          components/         # Hud / Controls
+          components/         # Hud / Controls / RoleGlyph / SceneBackdrop / ui
           game/GameScene.ts   # Phaser 渲染与快照插值
+          motion/actions.ts   # reveal / press 动效 action
           net/socket.ts       # Socket.IO 客户端 + ACK Promise
           state/game.ts       # Svelte store 与所有游戏操作
         styles/global.scss

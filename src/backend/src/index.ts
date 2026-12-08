@@ -81,8 +81,10 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
 try {
   await app.listen({ port: config.port, host: config.host });
+  const address = app.server.address();
+  const port = typeof address === 'object' && address ? address.port : config.port;
   app.log.info(
-    { port: config.port, webDist: existsSync(config.webDist) ? config.webDist : 'not built' },
+    { port, host: config.host, webDist: existsSync(config.webDist) ? config.webDist : 'not built' },
     'pelicant ride server ready',
   );
 } catch (err) {
