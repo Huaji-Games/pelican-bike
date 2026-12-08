@@ -1,0 +1,22 @@
+{
+  "name": "pelicant-ride",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "src/shared",
+    "src/backend",
+    "src/frontend"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace @pelicant/backend run dev",
+    "dev:web": "npm --workspace @pelicant/frontend run dev",
+    "build": "npm --workspace @pelicant/backend run build && npm --workspace @pelicant/frontend run build",
+    "start": "npm --workspace @pelicant/backend run start",
+    "smoke": "node scripts/smoke.mjs",
+    "typecheck": "npm --workspace @pelicant/backend run typecheck && npm --workspace @pelicant/frontend run typecheck"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

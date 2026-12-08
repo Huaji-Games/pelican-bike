@@ -1,0 +1,49 @@
+import type {
+  Countdown,
+  ErrorMessage,
+  FinishResult,
+  GameSnapshot,
+  InputMsg,
+  Role,
+  RoomView,
+  SessionInfo,
+} from './types';
+
+export interface AckOk<T> {
+  ok: true;
+  data: T;
+}
+
+export interface AckErr {
+  ok: false;
+  code: string;
+  message: string;
+}
+
+export type AckResult<T> = AckOk<T> | AckErr;
+
+export type Ack<T> = (res: AckResult<T>) => void;
+
+export interface ClientToServerEvents {
+  'room:create': (payload: { nickname: string }, ack: Ack<SessionInfo>) => void;
+  'room:join': (payload: { code: string; nickname: string }, ack: Ack<SessionInfo>) => void;
+  'room:leave': (ack: Ack<{ ok: true }>) => void;
+  'session:resume': (payload: { token: string }, ack: Ack<SessionInfo>) => void;
+  'player:role': (payload: { role: Role }, ack: Ack<null>) => void;
+  'player:ready': (payload: { ready: boolean }, ack: Ack<null>) => void;
+  'game:start': (ack: Ack<null>) => void;
+  'game:rematch': (ack: Ack<null>) => void;
+  'game:input': (payload: InputMsg) => void;
+}
+
+export interface ServerToClientEvents {
+  'room:update': (room: RoomView) => void;
+  'game:countdown': (data: Countdown) => void;
+  'game:state': (data: GameSnapshot) => void;
+  'game:finish': (data: FinishResult) => void;
+  'error': (data: ErrorMessage) => void;
+}
+
+export interface InterServerEvents {}
+
+export interface SocketData {};

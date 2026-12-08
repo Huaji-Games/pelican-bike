@@ -1,0 +1,402 @@
+import { randomUUID } from 'node:crypto';
+import type { Socket } from 'socket.io';
+import {
+  MAX_PLAYERS,
+  SNAPSHOT_INTERVAL,
+  TICK_HZ,
+  type ClientToServerEvents,
+  type Countdown,
+  type FinishResult,
+  type InputAction,
+  type InputMsg,
+  type InterServerEvents,
+  type MatchResult,
+  type Player,
+  type Role,
+  type RoomPhase,
+  type RoomView,
+  type ServerToClientEvents,
+  type SocketData,
+} from '@pelicant/shared';
+import { Simulation } from '../game/simulation';
+import { DEFAULT_MAP_ID, loadMap } from '../game/maps';
+import { PHYSICS } from '../game/config';
+import { fail } from './errors';
+
+export type GameSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData
+>;
+
+interface Member {
+  id: string;
+  nickname: string;
+  role: Role | '';
+  ready: boolean;
+  connected: boolean;
+  socket: GameSocket;
+  pedal: boolean;
+  leanLeft: boolean;
+  leanRight: boolean;
+  jumpQueued: boolean;
+  lastSeq: number;
+  lastInputAt: number;
+}
+
+interface QueuedInput {
+  playerId: string;
+  msg: InputMsg;
+}
+
+const ACTION_ROLE: Record<InputAction, Role> = {
+  pedal: 'feet',
+  leanLeft: 'body',
+  leanRight: 'body',
+  jump: 'beak',
+};
+
+const COUNTDOWN_MS = 3000;
+const INPUT_STALE_MS = 600;
+
+export class Room {
+  readonly code: string;
+
+  private readonly members = new Map<string, Member>();
+  private readonly order: string[] = [];
+  private readonly inputs: QueuedInput[] = [];
+
+  private hostId = '';
+  private phase: RoomPhase = 'lobby';
+  private sim: Simulation | null = null;
+  private matchId = '';
+  private tick = 0;
+  private result: FinishResult | null = null;
+
+  private countdownTimer: NodeJS.Timeout | null = null;
+  private tickTimer: NodeJS.Timeout | null = null;
+  private lastTickAt = 0;
+  private accumulator = 0;
+  private closed = false;
+
+  constructor(code: string) {
+    this.code = code;
+  }
+
+  view(): RoomView {
+    const players: Player[] = [];
+    for (const id of this.order) {
+      const m = this.members.get(id);
+      if (!m) continue;
+      players.push({
+        id: m.id,
+        nickname: m.nickname,
+        role: m.role,
+        ready: m.ready,
+        connected: m.connected,
+        host: id === this.hostId,
+      });
+    }
+    return { code: this.code, phase: this.phase, hostId: this.hostId, players };
+  }
+
+  addPlayer(playerId: string, socket: GameSocket, nickname: string): void {
+    if (this.phase !== 'lobby') fail('game_in_progress', '对局已经开始，无法加入');
+    if (this.members.size >= MAX_PLAYERS) fail('room_full', '房间已满');
+
+    this.members.set(playerId, {
+      id: playerId,
+      nickname,
+      role: '',
+      ready: false,
+      connected: true,
+      socket,
+      pedal: false,
+      leanLeft: false,
+      leanRight: false,
+      jumpQueued: false,
+      lastSeq: 0,
+      lastInputAt: 0,
+    });
+    this.order.push(playerId);
+    if (!this.hostId) this.hostId = playerId;
+    this.broadcastRoom();
+  }
+
+  removePlayer(playerId: string): boolean {
+    const m = this.members.get(playerId);
+    if (!m) return this.members.size === 0;
+
+    if (this.phase === 'playing' || this.phase === 'countdown') {
+      this.endMatch('abort', 'player_left');
+    }
+
+    this.members.delete(playerId);
+    const index = this.order.indexOf(playerId);
+    if (index >= 0) this.order.splice(index, 1);
+
+    if (this.hostId === playerId) {
+      const next = this.order.find((id) => this.members.get(id)?.connected);
+      this.hostId = next ?? this.order[0] ?? '';
+    }
+
+    this.broadcastRoom();
+    return this.members.size === 0;
+  }
+
+  setConnected(playerId: string, connected: boolean, socket?: GameSocket): boolean {
+    const m = this.members.get(playerId);
+    if (!m) return false;
+    if (socket) {
+      m.socket = socket;
+      m.lastSeq = 0;
+    }
+    m.connected = connected;
+    if (!connected) {
+      m.pedal = false;
+      m.leanLeft = false;
+      m.leanRight = false;
+      m.jumpQueued = false;
+    }
+    this.broadcastRoom();
+    return true;
+  }
+
+  setRole(playerId: string, role: Role): void {
+    if (this.phase !== 'lobby') fail('game_in_progress', '对局已经开始');
+    const m = this.members.get(playerId);
+    if (!m) fail('not_in_room', '你不在房间中');
+    if (role !== 'feet' && role !== 'body' && role !== 'beak') {
+      fail('role_invalid', '未知角色');
+    }
+    for (const other of this.members.values()) {
+      if (other.id !== playerId && other.role === role) {
+        fail('role_taken', '该角色已被选择');
+      }
+    }
+    m.role = role;
+    m.ready = false;
+    this.broadcastRoom();
+  }
+
+  setReady(playerId: string, ready: boolean): void {
+    if (this.phase !== 'lobby') fail('game_in_progress', '对局已经开始');
+    const m = this.members.get(playerId);
+    if (!m) fail('not_in_room', '你不在房间中');
+    if (ready && !m.role) fail('role_unset', '请先选择角色');
+    m.ready = ready;
+    this.broadcastRoom();
+  }
+
+  start(hostId: string): void {
+    if (this.phase !== 'lobby') fail('game_in_progress', '对局已经开始');
+    if (this.hostId !== hostId) fail('not_host', '只有房主可以开始游戏');
+    if (this.members.size !== MAX_PLAYERS) fail('not_enough_players', '需要三名玩家');
+
+    const roles = new Set<Role>();
+    for (const m of this.members.values()) {
+      if (!m.connected) fail('player_disconnected', '有玩家尚未连接');
+      if (!m.role) fail('role_unset', '有玩家尚未选择角色');
+      if (roles.has(m.role)) fail('role_taken', '角色重复');
+      roles.add(m.role);
+      if (!m.ready) fail('not_ready', '有玩家尚未准备');
+    }
+
+    const map = loadMap(DEFAULT_MAP_ID);
+    if (!map) fail('map_error', '赛道加载失败');
+
+    this.sim = new Simulation(map, PHYSICS);
+    this.matchId = randomUUID();
+    this.tick = 0;
+    this.result = null;
+    this.inputs.length = 0;
+    this.phase = 'countdown';
+
+    const startAt = Date.now() + COUNTDOWN_MS;
+    const countdown: Countdown = { matchId: this.matchId, startAt };
+
+    this.broadcastRoom();
+    this.broadcast('game:countdown', countdown);
+    this.countdownTimer = setTimeout(() => this.beginPlay(), COUNTDOWN_MS);
+  }
+
+  rematch(playerId: string): void {
+    if (this.phase !== 'finished') fail('not_finished', '当前不在结算阶段');
+    if (!this.members.has(playerId)) fail('not_in_room', '你不在房间中');
+
+    this.sim?.dispose();
+    this.sim = null;
+    this.matchId = '';
+    this.tick = 0;
+    this.result = null;
+    this.phase = 'lobby';
+    for (const m of this.members.values()) m.ready = false;
+    this.broadcastRoom();
+  }
+
+  input(playerId: string, msg: InputMsg): void {
+    if (!(msg.action in ACTION_ROLE)) return;
+    if (this.inputs.length > 512) this.inputs.shift();
+    this.inputs.push({ playerId, msg });
+  }
+
+  getPhase(): RoomPhase {
+    return this.phase;
+  }
+
+  isEmpty(): boolean {
+    return this.members.size === 0;
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.countdownTimer) clearTimeout(this.countdownTimer);
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.countdownTimer = null;
+    this.tickTimer = null;
+    this.sim?.dispose();
+    this.sim = null;
+  }
+
+  private beginPlay(): void {
+    if (this.closed || this.phase !== 'countdown' || !this.sim) return;
+    this.phase = 'playing';
+    this.broadcastRoom();
+    this.broadcastState();
+
+    this.lastTickAt = performance.now();
+    this.accumulator = 0;
+    this.tickTimer = setInterval(() => this.tickLoop(), 16);
+  }
+
+  private tickLoop(): void {
+    if (this.closed || this.phase !== 'playing' || !this.sim) return;
+
+    const now = performance.now();
+    let frame = (now - this.lastTickAt) / 1000;
+    this.lastTickAt = now;
+    if (frame > 0.25) frame = 0.25;
+    this.accumulator += frame;
+
+    const step = 1 / TICK_HZ;
+    let steps = 0;
+    while (this.accumulator >= step && steps < 4) {
+      this.stepSim(step);
+      this.accumulator -= step;
+      steps += 1;
+      if (this.phase !== 'playing') return;
+    }
+    if (steps === 4) this.accumulator = 0;
+
+    this.tick += 1;
+    if (this.tick % SNAPSHOT_INTERVAL === 0) this.broadcastState();
+  }
+
+  private stepSim(dt: number): void {
+    if (!this.sim) return;
+    this.drainInputs();
+    this.sim.step(this.aggregateInput(), dt);
+    const outcome = this.sim.getOutcome();
+    if (outcome) this.endMatch(outcome.result, outcome.reason);
+  }
+
+  private drainInputs(): void {
+    while (this.inputs.length > 0) {
+      const ev = this.inputs.shift()!;
+      const m = this.members.get(ev.playerId);
+      if (!m || !m.connected) continue;
+      if (ev.msg.seq > 0) {
+        if (ev.msg.seq <= m.lastSeq) continue;
+        m.lastSeq = ev.msg.seq;
+      }
+      if (ACTION_ROLE[ev.msg.action] !== m.role) continue;
+
+      switch (ev.msg.action) {
+        case 'pedal':
+          m.pedal = ev.msg.pressed;
+          break;
+        case 'leanLeft':
+          m.leanLeft = ev.msg.pressed;
+          break;
+        case 'leanRight':
+          m.leanRight = ev.msg.pressed;
+          break;
+        case 'jump':
+          if (ev.msg.pressed) m.jumpQueued = true;
+          break;
+      }
+      m.lastInputAt = Date.now();
+    }
+  }
+
+  private aggregateInput(): { pedal: boolean; lean: number; jump: boolean } {
+    let pedal = false;
+    let lean = 0;
+    let jump = false;
+    const now = Date.now();
+
+    for (const m of this.members.values()) {
+      if (!m.connected || now - m.lastInputAt > INPUT_STALE_MS) {
+        m.pedal = false;
+        m.leanLeft = false;
+        m.leanRight = false;
+        m.jumpQueued = false;
+        continue;
+      }
+      if (m.role === 'feet' && m.pedal) pedal = true;
+      if (m.role === 'body') {
+        if (m.leanLeft && !m.leanRight) lean = -1;
+        else if (m.leanRight && !m.leanLeft) lean = 1;
+      }
+      if (m.role === 'beak' && m.jumpQueued) {
+        jump = true;
+        m.jumpQueued = false;
+      }
+    }
+    return { pedal, lean, jump };
+  }
+
+  private endMatch(result: MatchResult, reason: string): void {
+    if (this.phase === 'finished' || !this.sim) return;
+
+    this.phase = 'finished';
+    if (this.countdownTimer) clearTimeout(this.countdownTimer);
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.countdownTimer = null;
+    this.tickTimer = null;
+
+    const finish: FinishResult = {
+      matchId: this.matchId,
+      result,
+      reason,
+      elapsedMs: this.sim.getElapsedMs(),
+      progress: this.sim.progress(),
+      crashCount: this.sim.getCrashCount(),
+    };
+    this.result = finish;
+    const snap = this.sim.snapshot(this.matchId, this.tick, this.phase);
+    const view = this.view();
+
+    for (const m of this.members.values()) {
+      m.socket.emit('game:finish', finish);
+      m.socket.emit('game:state', snap);
+      m.socket.emit('room:update', view);
+    }
+  }
+
+  private broadcastState(): void {
+    if (!this.sim) return;
+    const snap = this.sim.snapshot(this.matchId, this.tick, this.phase);
+    for (const m of this.members.values()) m.socket.emit('game:state', snap);
+  }
+
+  private broadcastRoom(): void {
+    const view = this.view();
+    for (const m of this.members.values()) m.socket.emit('room:update', view);
+  }
+
+  private broadcast(event: 'game:countdown', data: Countdown): void {
+    for (const m of this.members.values()) m.socket.emit(event, data);
+  }
+}
