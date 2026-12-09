@@ -119,7 +119,7 @@ export class Simulation {
       const inertia = this.assemblyInertia();
       // Forward speed adds no artificial pitch or reset penalty. Only player
       // controls and the rigid-body contacts determine the bike's posture.
-      const angularAccel = this.bodyLean * (grounded ? this.config.groundLeanAccel : 12);
+      const angularAccel = this.bodyLean * (grounded ? this.config.groundLeanAccel : this.config.airLeanAccel);
       const recovery = grounded ? -normalizeAngle(angle - this.supportAngle()) * 3 : 0;
       this.chassis.torque += inertia * (angularAccel + recovery - this.chassis.angularVelocity * 60 * (grounded ? 2.5 : 1.1)) / 1e6;
       if (input.jump && this.jumpStatus() === 'ready') this.tryBeakJump(dt);
@@ -127,9 +127,13 @@ export class Simulation {
 
     Engine.update(this.engine, ms);
     this.updateHazards();
+    // The airborne cap only bites when a lean is held through the whole flight.
+    // It keeps the arc readable instead of letting the pitch run into a flip,
+    // while a normal lean-and-release still trims the landing angle.
+    const pitchCap = this.isGrounded() ? this.config.maxAngularSpeed / 60 : this.config.airMaxPitchRate;
     Body.setAngularVelocity(
       this.chassis,
-      clamp(this.chassis.angularVelocity, -this.config.maxAngularSpeed / 60, this.config.maxAngularSpeed / 60),
+      clamp(this.chassis.angularVelocity, -pitchCap, pitchCap),
     );
 
     this.furthestProgress = Math.max(this.furthestProgress, this.progress());
@@ -397,6 +401,16 @@ export class Simulation {
     const lever=this.config.jumpLever;
     const point={x:this.chassis.position.x+Math.cos(this.chassis.angle)*lever,y:this.chassis.position.y+Math.sin(this.chassis.angle)*lever};
     Body.applyForce(this.chassis,point,{x:direction.x*magnitude,y:direction.y*magnitude});
+    // The body player steers the launch: forward lean carries the pelican
+    // forward as well as up, backward lean pushes it back. This is a pure
+    // horizontal addition, so the vertical impulse (and therefore hop height
+    // and air time) is exactly what it was when only the beak moved.
+    const lateral=this.bodyLean*this.config.jumpLeanSpeed*efficiency;
+    if(Math.abs(lateral)>.01){
+      for(const body of [this.chassis,this.rear,this.front]){
+        Body.setVelocity(body,{x:body.velocity.x+lateral,y:body.velocity.y});
+      }
+    }
     this.jumpCount++;
     this.jumpCooldownMs=this.config.jumpCooldownMs;
     this.jumpLocked=true;

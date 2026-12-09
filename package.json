@@ -10,6 +10,7 @@
     "dev:tui": "pnpm --filter @pelicant/tui run dev",
     "build": "pnpm --filter @pelicant/backend run build && pnpm --filter @pelicant/frontend run build && pnpm --filter @pelicant/tui run build",
     "start": "pnpm --filter @pelicant/backend run start",
+    "bots": "node scripts/bots.mjs",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "pnpm --filter @pelicant/backend run typecheck && pnpm --filter @pelicant/frontend run typecheck && pnpm --filter @pelicant/tui run typecheck",
     "test": "pnpm --filter @pelicant/backend run test"

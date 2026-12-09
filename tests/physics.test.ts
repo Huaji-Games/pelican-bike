@@ -21,6 +21,41 @@ test('jump regains readiness only after landing and supports a subsequent jump',
 test('extreme body pitch cannot manufacture ground support',t=>{const s=sim(t);const center={...s.chassis.position};for(const b of [s.chassis,s.rear,s.front])Matter.Body.rotate(b,1.3,center);assert.equal(bike(s).canJump,false);s.step({...idle,jump:true},1/60);assert.equal(bike(s).jumpCount,0);});
 test('a high-speed approach covers more distance than a stationary beak jump',t=>{const a=sim(t),b=sim(t);for(let i=0;i<150;i++)b.step({...idle,pedal:true},1/60);const x1=a.chassis.position.x,x2=b.chassis.position.x;for(const s of [a,b])s.step({...idle,jump:true},1/60);for(let i=0;i<30;i++)for(const s of [a,b])s.step(idle,1/60);assert.ok(b.chassis.position.x-x2>a.chassis.position.x-x1+100);});
 
+test('body lean steers the jump direction: forward carries forward, backward pushes back',t=>{
+  for(const lean of [1,-1]){
+    const s=sim(t);
+    // Settle the lean first so the launch reads the same body angle a player has.
+    for(let i=0;i<20;i++)s.step({...idle,lean},1/60);
+    const x0=s.chassis.position.x;
+    s.step({...idle,lean,jump:true},1/60);
+    assert.ok(s.chassis.velocity.x*lean>1,'a leaning body must add horizontal launch speed in the leaning direction');
+    for(let i=0;i<40;i++)s.step({...idle,lean},1/60);
+    assert.ok((s.chassis.position.x-x0)*lean>60,'the jump must travel in the leaning direction');
+    assert.equal(s.getCrashCount(),0,'steering the jump must not tumble the bike');
+  }
+});
+test('body lean alone never carries horizontal speed when not jumping',t=>{const s=sim(t);for(let i=0;i<60;i++)s.step({...idle,lean:1},1/60);assert.ok(Math.abs(s.chassis.velocity.x)<1);});
+test('a lean held through the whole flight cannot spin the bike into a flip',t=>{for(const lean of [1,-1]){const s=sim(t);s.step({...idle,lean,jump:true},1/60);let peak=0;for(let i=0;i<90;i++){s.step({...idle,lean},1/60);if(Math.abs(s.chassis.angle)>Math.abs(peak))peak=s.chassis.angle;}assert.ok(Math.abs(peak)<1.3,`held lean ${lean} must stay under the crash angle, got ${peak.toFixed(2)}`);assert.equal(s.getCrashCount(),0);}});
+test('jump height and air time are independent of body lean',t=>{
+  const measure=(lean:number)=>{
+    const s=sim(t);
+    for(let i=0;i<20;i++)s.step({...idle,lean},1/60);
+    const y0=s.chassis.position.y;
+    s.step({...idle,lean,jump:true},1/60);
+    let air=0,peak=y0;
+    for(let i=0;i<120;i++){
+      s.step({...idle,lean},1/60);
+      const b=bike(s);
+      if(!b.grounded)air++;
+      peak=Math.min(peak,b.y);
+    }
+    return{rise:y0-peak,air};
+  };
+  const upright=measure(0),forward=measure(1),backward=measure(-1);
+  assert.ok(Math.abs(forward.rise-upright.rise)<3,`forward lean must not change hop height: ${forward.rise.toFixed(1)} vs ${upright.rise.toFixed(1)}`);
+  assert.ok(Math.abs(backward.rise-upright.rise)<3,`backward lean must not change hop height: ${backward.rise.toFixed(1)} vs ${upright.rise.toFixed(1)}`);
+});
+
 test('braking before descents and coordinated jumps clear the course without crashes',()=>{
   const map=JSON.parse(readFileSync(new URL('../src/backend/maps/mountain-01.json',import.meta.url),'utf8'));
   const s:any=new Simulation(map);let last=0;

@@ -38,6 +38,26 @@ const C = {
 const WHEEL_RADIUS = 24;
 const WHEEL_BASE = 110;
 
+// Pelican rig. The neck is drawn from the shoulder to the head, so NECK_TIP_*
+// controls how long it looks; NECK_STRETCH is how far the jab animation pulls
+// the head up. LEAN_* scale the body sway driven by the body player's input.
+const LEAN_SHIFT = 13;
+const LEAN_ROLL = 0.17;
+const NECK_BASE_X = 8;
+const NECK_BASE_Y = -42;
+const NECK_TIP_X = 32;
+const NECK_TIP_Y = -76;
+const NECK_STRETCH = 50;
+const HEAD_OFFSET_X = 4;
+const HEAD_OFFSET_Y = -4;
+const NECK_OUTLINE = 17;
+const NECK_WIDTH = 11;
+/** Beak-local origin and head centre the beak triangles were authored around. */
+const BEAK_PIVOT_X = 42;
+const BEAK_PIVOT_Y = -62;
+const BEAK_HEAD_X = 34;
+const BEAK_HEAD_Y = -66;
+
 interface BikePose {
   x: number;
   y: number;
@@ -193,8 +213,8 @@ export class GameScene extends Phaser.Scene {
     g.lineBetween(24, -31, 36, -29);
 
     g.save();
-    g.translateCanvas(pose.bodyLean * 9, 0);
-    g.rotateCanvas(pose.bodyLean * .12);
+    g.translateCanvas(pose.bodyLean * LEAN_SHIFT, 0);
+    g.rotateCanvas(pose.bodyLean * LEAN_ROLL);
     const jab = Math.max(0, (this.beakUntil - performance.now()) / 180);
     const stretch = Math.sin(jab * Math.PI / 2);
     // Tail feathers.
@@ -215,22 +235,30 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(2.5, C.ink, 0.9);
     g.strokeEllipse(-11, -31, 38, 22);
 
+    // Neck tip carries the head, beak and eye so lengthening it stays attached.
+    const tipX = NECK_TIP_X;
+    const tipY = NECK_TIP_Y + stretch * NECK_STRETCH;
+    const headX = tipX + HEAD_OFFSET_X;
+    const headY = tipY + HEAD_OFFSET_Y;
+
     // Neck: outline then white.
-    g.lineStyle(17, C.ink, 1);
-    g.lineBetween(8, -42, 30, -62 + stretch * 36);
-    g.lineStyle(11, C.snow, 1);
-    g.lineBetween(8, -42, 30, -62 + stretch * 36);
+    g.lineStyle(NECK_OUTLINE, C.ink, 1);
+    g.lineBetween(NECK_BASE_X, NECK_BASE_Y, tipX, tipY);
+    g.lineStyle(NECK_WIDTH, C.snow, 1);
+    g.lineBetween(NECK_BASE_X, NECK_BASE_Y, tipX, tipY);
 
     // Head.
     g.fillStyle(C.ink, 1);
-    g.fillCircle(34, -66 + stretch * 36, 16);
+    g.fillCircle(headX, headY, 16);
     g.fillStyle(C.snow, 1);
-    g.fillCircle(34, -66 + stretch * 36, 12);
+    g.fillCircle(headX, headY, 12);
 
     g.save();
-    g.translateCanvas(42, -62 + stretch * 36);
+    // Follow the head, then pivot the jab around the head centre as before.
+    g.translateCanvas(headX - BEAK_HEAD_X, headY - BEAK_HEAD_Y);
+    g.translateCanvas(BEAK_PIVOT_X, BEAK_PIVOT_Y);
     g.rotateCanvas(stretch * 1.1);
-    g.translateCanvas(-42, 62);
+    g.translateCanvas(-BEAK_PIVOT_X, -BEAK_PIVOT_Y);
     // Beak with pouch.
     g.fillStyle(C.beakDeep, 1);
     g.fillTriangle(42, -74, 106, -62, 44, -56);
@@ -242,9 +270,9 @@ export class GameScene extends Phaser.Scene {
     g.lineBetween(46, -59, 96, -61);
 
     g.restore();
-    // Eye.
+    // Eye, offset from the head centre like the original rig.
     g.fillStyle(C.ink, 1);
-    g.fillCircle(39, -70 + stretch * 36, 2.6);
+    g.fillCircle(headX + 5, headY - 4, 2.6);
 
     // Legs to the pedals.
     g.lineStyle(4, C.beakDeep, 1);

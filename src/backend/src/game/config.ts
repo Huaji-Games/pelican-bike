@@ -7,8 +7,19 @@ export interface PhysicsConfig {
   accel: number;
   driveResponseAccel: number;
   groundLeanAccel: number;
+  /** Pitch authority while airborne, in the same units as groundLeanAccel. */
+  airLeanAccel: number;
+  /** Hard cap on the chassis pitch rate while airborne, in radians per physics
+   *  step. The launch impulse gives a natural nose-up flick that stays far under
+   *  this cap, but a lean held for the whole ~0.9 s flight would otherwise spin
+   *  up to maxAngularSpeed and roll the bike into a front/back flip. */
+  airMaxPitchRate: number;
   maxAngularSpeed: number;
   jumpLever: number;
+  /** Extra horizontal launch speed at full body lean, in pixels per physics
+   *  step. Lean forward to carry momentum forward, lean back to push back. The
+   *  vertical impulse is untouched, so hop height and air time never change. */
+  jumpLeanSpeed: number;
   maxSpeed: number;
   downhillAccel: number;
   downhillMaxSpeed: number;
@@ -32,8 +43,11 @@ export const PHYSICS: PhysicsConfig = {
   accel: 260,
   driveResponseAccel: 720,
   groundLeanAccel: 18,
+  airLeanAccel: 12,
+  airMaxPitchRate: .012,
   maxAngularSpeed: 2.8,
   jumpLever: 14,
+  jumpLeanSpeed: 3.5,
   maxSpeed: 420,
   downhillAccel: 220,
   downhillMaxSpeed: 560,
