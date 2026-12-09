@@ -88,24 +88,24 @@ test('body lean steers the jump direction: forward carries forward, backward pus
 });
 test('body lean alone never carries horizontal speed when not jumping',t=>{const s=sim(t);for(let i=0;i<60;i++)s.step({...idle,lean:1},1/60);assert.ok(Math.abs(s.chassis.velocity.x)<1);});
 test('a lean held through the whole flight cannot spin the bike into a flip',t=>{for(const lean of [1,-1]){const s=sim(t);s.step({...idle,lean,jump:true},1/60);let peak=0;for(let i=0;i<90;i++){s.step({...idle,lean},1/60);if(Math.abs(s.chassis.angle)>Math.abs(peak))peak=s.chassis.angle;}assert.ok(Math.abs(peak)<1.3,`held lean ${lean} must stay under the crash angle, got ${peak.toFixed(2)}`);assert.equal(s.getCrashCount(),0);}});
-test('jump height and air time are independent of body lean',t=>{
+test('posture trades jump height for reach: upright goes high, leaning goes far',t=>{
   const measure=(lean:number)=>{
     const s=sim(t);
-    for(let i=0;i<20;i++)s.step({...idle,lean},1/60);
+    s.bodyLean=lean; // set the posture directly to sample the continuum
     const y0=s.chassis.position.y;
     s.step({...idle,lean,jump:true},1/60);
-    let air=0,peak=y0;
-    for(let i=0;i<120;i++){
-      s.step({...idle,lean},1/60);
-      const b=bike(s);
-      if(!b.grounded)air++;
-      peak=Math.min(peak,b.y);
+    let peak=y0;
+    for(let i=0;i<160;i++){
+      s.bodyLean=lean;
+      s.step({...idle,jump:false},1/60);
+      peak=Math.min(peak,bike(s).y);
     }
-    return{rise:y0-peak,air};
+    return{x:s.chassis.position.x,y:y0-peak};
   };
   const upright=measure(0),forward=measure(1),backward=measure(-1);
-  assert.ok(Math.abs(forward.rise-upright.rise)<3,`forward lean must not change hop height: ${forward.rise.toFixed(1)} vs ${upright.rise.toFixed(1)}`);
-  assert.ok(Math.abs(backward.rise-upright.rise)<3,`backward lean must not change hop height: ${backward.rise.toFixed(1)} vs ${upright.rise.toFixed(1)}`);
+  assert.ok(upright.y>forward.y+20,`upright must jump notably higher than leaning (${upright.y.toFixed(0)} vs ${forward.y.toFixed(0)})`);
+  assert.ok(upright.y>backward.y+20,'leaning back must also cost height');
+  assert.ok(backward.x<upright.x,'leaning back must not carry the bike forward');
 });
 
 test('braking before descents and coordinated jumps clear the course without crashes',()=>{

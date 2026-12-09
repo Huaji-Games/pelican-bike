@@ -423,16 +423,18 @@ export class Simulation {
     if(!hit) return;
     const efficiency=this.jumpEfficiency();
     const direction={x:hit.normal.x*.5,y:-Math.sqrt(1-(hit.normal.x*.5)**2)};
-    const magnitude=this.assemblyMass()*this.config.jumpVelocity*60*efficiency/(dt*1e6);
+    // Posture trades height for reach. Upright keeps the full hop, a leaning
+    // body costs lift: that is how a tall barrier (stand tall) and a long one
+    // (commit forward, accept the flatter arc) ask for opposite answers.
+    const lift = 1 - Math.abs(this.bodyLean) * this.config.jumpLeanHeightLoss;
+    const magnitude=this.assemblyMass()*this.config.jumpVelocity*60*efficiency*lift/(dt*1e6);
     // The flexible neck transfers support to the front of the frame. Limiting
     // this lever prevents an unavoidable full backflip on every jump.
     const lever=this.config.jumpLever;
     const point={x:this.chassis.position.x+Math.cos(this.chassis.angle)*lever,y:this.chassis.position.y+Math.sin(this.chassis.angle)*lever};
     Body.applyForce(this.chassis,point,{x:direction.x*magnitude,y:direction.y*magnitude});
     // The body player steers the launch: forward lean carries the pelican
-    // forward as well as up, backward lean pushes it back. This is a pure
-    // horizontal addition, so the vertical impulse (and therefore hop height
-    // and air time) is exactly what it was when only the beak moved.
+    // forward as well as up, backward lean pushes it back.
     const lateral=this.bodyLean*this.config.jumpLeanSpeed*efficiency;
     if(Math.abs(lateral)>.01){
       for(const body of [this.chassis,this.rear,this.front]){

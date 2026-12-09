@@ -38,9 +38,13 @@ export interface PhysicsConfig {
   maxAngularSpeed: number;
   jumpLever: number;
   /** Extra horizontal launch speed at full body lean, in pixels per physics
-   *  step. Lean forward to carry momentum forward, lean back to push back. The
-   *  vertical impulse is untouched, so hop height and air time never change. */
+   *  step. Lean forward to carry momentum forward, lean back to push back. */
   jumpLeanSpeed: number;
+  /** How much of the launch height a full lean costs. Upright (lean 0) keeps
+   *  the whole hop; leaning either way trades height for reach. This is what
+   *  separates a tall obstacle (cleared by standing tall) from a long one
+   *  (cleared only by throwing the weight forward). */
+  jumpLeanHeightLoss: number;
   maxSpeed: number;
   downhillAccel: number;
   downhillMaxSpeed: number;
@@ -74,6 +78,7 @@ export const PHYSICS: PhysicsConfig = {
   maxAngularSpeed: 2.8,
   jumpLever: 14,
   jumpLeanSpeed: 3.5,
+  jumpLeanHeightLoss: .28,
   maxSpeed: 420,
   downhillAccel: 220,
   downhillMaxSpeed: 560,
