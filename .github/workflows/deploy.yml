@@ -18,6 +18,7 @@ env:
   DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '' }}
   APP_PORT: ${{ vars.DEPLOY_PORT || '3210' }}
   APP_HOST: ${{ vars.DEPLOY_HOST_BIND || '127.0.0.1' }}
+  TUI_PORT: ${{ vars.TUI_PORT || '2333' }}
 
 jobs:
   deploy:
@@ -112,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           TARGET="${TARGET_USER}@${TARGET_HOST}"
-          REMOTE_ENV="DEPLOY_PATH=$(printf %q "${DEPLOY_PATH}") APP_PORT=$(printf %q "${APP_PORT}") APP_HOST=$(printf %q "${APP_HOST}")"
+          REMOTE_ENV="DEPLOY_PATH=$(printf %q "${DEPLOY_PATH}") APP_PORT=$(printf %q "${APP_PORT}") APP_HOST=$(printf %q "${APP_HOST}") TUI_PORT=$(printf %q "${TUI_PORT}")"
           ssh -p "${SSH_PORT}" "${TARGET}" "${REMOTE_ENV} bash -s" <<'REMOTE'
           set -euo pipefail
           cd "${DEPLOY_PATH}"
@@ -158,10 +159,12 @@ jobs:
             npm install -g "pnpm@${PNPM_VERSION}"
           fi
 
-          # Only the backend (and the shared workspace package it depends on)
-          # needs production dependencies at runtime. The frontend is static
-          # output served by Fastify, so its dependencies can be skipped.
-          pnpm install --prod --frozen-lockfile --filter '@pelicant/backend...'
+          # Only the backend and the TUI need production dependencies at
+          # runtime. The frontend is static output served by Fastify, so its
+          # dependencies can be skipped.
+          pnpm install --prod --frozen-lockfile \
+            --filter '@pelicant/backend...' \
+            --filter '@pelicant/tui...'
 
           if ! command -v pm2 >/dev/null 2>&1; then
             npm install -g pm2
@@ -169,20 +172,22 @@ jobs:
           # Never print pm2's process table to the public Actions log: it lists
           # every app running under this user. Keep deployment output quiet.
           PORT="${APP_PORT}" HOST="${APP_HOST}" WEB_DIST="${DEPLOY_PATH}/src/frontend/dist" \
+            TUI_PORT="${TUI_PORT}" \
             pm2 startOrReload ecosystem.config.cjs --update-env >/dev/null 2>&1
           pm2 save >/dev/null 2>&1
 
-          # Wait for the app to answer its health endpoint.
+          # Wait for both the web server and the telnet game to accept traffic.
           for attempt in $(seq 1 15); do
-            if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then
-              echo "Health check passed on port ${APP_PORT}"
+            if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" \
+              && node -e "const net = require('node:net'); const socket = net.connect(Number(process.env.TUI_PORT), '127.0.0.1', () => { socket.end(); process.exit(0); }); socket.setTimeout(1000, () => { socket.destroy(); process.exit(1); }); socket.on('error', () => process.exit(1));"; then
+              echo "Health checks passed (web ${APP_PORT}, telnet ${TUI_PORT})"
               exit 0
             fi
             sleep 1
           done
 
           # Do not dump application logs here: this workflow runs in a public
-          # repository. Inspect them over SSH with `pm2 logs pelicant`.
-          echo "Health check failed on port ${APP_PORT}. Check 'pm2 logs pelicant' on the server." >&2
+          # repository. Inspect them over SSH with `pm2 logs`.
+          echo "Health checks failed (web ${APP_PORT}, telnet ${TUI_PORT}). Check 'pm2 logs pelicant' and 'pm2 logs pelicant-tui' on the server." >&2
           exit 1
           REMOTE
