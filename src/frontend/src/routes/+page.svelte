@@ -116,6 +116,12 @@
           {pending === 'join' ? '加入中…' : '加入房间'}
         </button>
       </form>
+
+      <div class="divider"><span>更多</span></div>
+
+      <button class="btn secondary" type="button" use:press onclick={() => goto('/appearance')}>
+        外观
+      </button>
     </section>
   </main>
 </div>
