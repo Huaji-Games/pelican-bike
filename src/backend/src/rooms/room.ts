@@ -14,11 +14,11 @@ import {
   type Player,
   type Role,
   type RoleActivity,
+  type GameSnapshot,
   type RoomPhase,
   type RoomView,
   type ServerToClientEvents,
   type SocketData,
-  type GameSnapshot,
 } from '@pelicant/shared';
 import { Simulation } from '../game/simulation';
 import { DEFAULT_MAP_ID, loadMap } from '../game/maps';
@@ -43,9 +43,10 @@ interface Member {
   leanLeft: boolean;
   leanRight: boolean;
   jumpQueued: boolean;
+  jumpHeld: boolean;
+  lastJumpAt: number;
   lastSeq: number;
   lastInputAt: number;
-  lastJumpAt: number;
 }
 
 interface QueuedInput {
@@ -75,7 +76,9 @@ export class Room {
   private sim: Simulation | null = null;
   private matchId = '';
   private tick = 0;
+  private result: FinishResult | null = null;
 
+  private countdown: Countdown | null = null;
   private countdownTimer: NodeJS.Timeout | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private lastTickAt = 0;
@@ -118,9 +121,10 @@ export class Room {
       leanLeft: false,
       leanRight: false,
       jumpQueued: false,
+      jumpHeld: false,
+      lastJumpAt: 0,
       lastSeq: 0,
       lastInputAt: 0,
-      lastJumpAt: 0,
     });
     this.order.push(playerId);
     if (!this.hostId) this.hostId = playerId;
@@ -156,13 +160,16 @@ export class Room {
       m.lastSeq = 0;
     }
     m.connected = connected;
-    if (!connected) {
-      m.pedal = false;
-      m.leanLeft = false;
-      m.leanRight = false;
-      m.jumpQueued = false;
+    this.clearControls(m);
+    for (let i = this.inputs.length - 1; i >= 0; i--) {
+      if (this.inputs[i]!.playerId === playerId) this.inputs.splice(i, 1);
     }
     this.broadcastRoom();
+    if (connected && socket) {
+      if (this.countdown) socket.emit('game:countdown', this.countdown);
+      if (this.sim) socket.emit('game:state', this.snapshotWithActivity());
+      if (this.result) socket.emit('game:finish', this.result);
+    }
     return true;
   }
 
@@ -212,11 +219,13 @@ export class Room {
     this.sim = new Simulation(map, PHYSICS);
     this.matchId = randomUUID();
     this.tick = 0;
-    this.inputs.length = 0;
+    this.result = null;
+    this.resetInputs();
     this.phase = 'countdown';
 
     const startAt = Date.now() + COUNTDOWN_MS;
     const countdown: Countdown = { matchId: this.matchId, startAt };
+    this.countdown = countdown;
 
     this.broadcastRoom();
     this.broadcast('game:countdown', countdown);
@@ -231,13 +240,19 @@ export class Room {
     this.sim = null;
     this.matchId = '';
     this.tick = 0;
+    this.result = null;
     this.phase = 'lobby';
+    this.countdown = null;
+    this.resetInputs();
     for (const m of this.members.values()) m.ready = false;
     this.broadcastRoom();
   }
 
   input(playerId: string, msg: InputMsg): void {
-    if (!(msg.action in ACTION_ROLE)) return;
+    if (this.phase !== 'playing' || !msg ||
+      !Object.hasOwn(ACTION_ROLE, msg.action) ||
+      !Number.isSafeInteger(msg.seq) || msg.seq <= 0 ||
+      typeof msg.pressed !== 'boolean') return;
     if (this.inputs.length > 512) this.inputs.shift();
     this.inputs.push({ playerId, msg });
   }
@@ -260,9 +275,28 @@ export class Room {
     this.sim = null;
   }
 
+  private clearControls(m: Member, releaseJump = true): void {
+    m.pedal = false;
+    m.leanLeft = false;
+    m.leanRight = false;
+    m.jumpQueued = false;
+    if (releaseJump) { m.jumpHeld = false; m.lastJumpAt = 0; }
+    m.lastInputAt = 0;
+  }
+
+  private resetInputs(): void {
+    this.inputs.length = 0;
+    for (const m of this.members.values()) {
+      this.clearControls(m);
+      m.lastSeq = 0;
+    }
+  }
+
   private beginPlay(): void {
     if (this.closed || this.phase !== 'countdown' || !this.sim) return;
     this.phase = 'playing';
+    this.countdown = null;
+    this.resetInputs();
     this.broadcastRoom();
     this.broadcastState();
 
@@ -290,16 +324,16 @@ export class Room {
     }
     if (steps === 4) this.accumulator = 0;
 
-    this.tick += 1;
-    if (this.tick % SNAPSHOT_INTERVAL === 0) this.broadcastState();
   }
 
   private stepSim(dt: number): void {
     if (!this.sim) return;
     this.drainInputs();
+    this.tick += 1;
     this.sim.step(this.aggregateInput(), dt);
     const outcome = this.sim.getOutcome();
     if (outcome) this.endMatch(outcome.result, outcome.reason);
+    else if (this.tick % SNAPSHOT_INTERVAL === 0) this.broadcastState();
   }
 
   private drainInputs(): void {
@@ -324,10 +358,8 @@ export class Room {
           m.leanRight = ev.msg.pressed;
           break;
         case 'jump':
-          if (ev.msg.pressed) {
-            m.jumpQueued = true;
-            m.lastJumpAt = Date.now();
-          }
+          if (ev.msg.pressed && !m.jumpHeld) { m.jumpQueued = true; m.lastJumpAt = Date.now(); }
+          m.jumpHeld = ev.msg.pressed;
           break;
       }
       m.lastInputAt = Date.now();
@@ -342,10 +374,8 @@ export class Room {
 
     for (const m of this.members.values()) {
       if (!m.connected || now - m.lastInputAt > INPUT_STALE_MS) {
-        m.pedal = false;
-        m.leanLeft = false;
-        m.leanRight = false;
-        m.jumpQueued = false;
+        // Jump has no heartbeat: expiry must not count as releasing the key.
+        this.clearControls(m, !m.connected);
         continue;
       }
       if (m.role === 'feet' && m.pedal) pedal = true;
@@ -365,6 +395,8 @@ export class Room {
     if (this.phase === 'finished' || !this.sim) return;
 
     this.phase = 'finished';
+    this.countdown = null;
+    this.resetInputs();
     if (this.countdownTimer) clearTimeout(this.countdownTimer);
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.countdownTimer = null;
@@ -375,9 +407,10 @@ export class Room {
       result,
       reason,
       elapsedMs: this.sim.getElapsedMs(),
-      progress: this.sim.progress(),
+      progress: this.sim.getFurthestProgress(),
       crashCount: this.sim.getCrashCount(),
     };
+    this.result = finish;
     const snap = this.snapshotWithActivity();
     const view = this.view();
 
@@ -388,10 +421,6 @@ export class Room {
     }
   }
 
-  /**
-   * Snapshot plus per-role button activity, so the HUD can pulse the teammate
-   * pills when someone is actually pedalling / leaning / pecking.
-   */
   private snapshotWithActivity(): GameSnapshot {
     const snap = this.sim!.snapshot(this.matchId, this.tick, this.phase);
     snap.activity = this.roleActivity();

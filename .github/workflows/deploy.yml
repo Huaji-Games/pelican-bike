@@ -38,8 +38,25 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Validate deployment settings
+        env:
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST || '' }}
+          TARGET_USER: ${{ secrets.DEPLOY_USER || '' }}
+        run: |
+          node --input-type=module <<'CHECK'
+          import path from 'node:path';
+          const dir = process.env.DEPLOY_PATH || '';
+          if (!process.env.TARGET_HOST || !process.env.TARGET_USER) throw new Error('Set DEPLOY_HOST and DEPLOY_USER secrets');
+          if (!dir.startsWith('/') || path.posix.normalize(dir) === '/' || !/^[A-Za-z0-9_./-]+$/.test(dir)) throw new Error('DEPLOY_PATH must be a dedicated absolute app directory using letters, digits, _, ., / or -');
+          CHECK
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Test and typecheck
+        run: |
+          pnpm test
+          pnpm typecheck
 
       - name: Build
         run: pnpm build
@@ -78,6 +95,7 @@ jobs:
           rsync -az --delete \
             --exclude='.git/' \
             --exclude='.github/' \
+            --exclude='.svelte-kit/' \
             --exclude='node_modules/' \
             --exclude='.env' \
             --exclude='.env.*' \

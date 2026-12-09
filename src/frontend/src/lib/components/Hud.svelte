@@ -12,6 +12,9 @@
   } from '#lib/state/game.ts';
   import Controls from './Controls.svelte';
   import RoleGlyph from './RoleGlyph.svelte';
+  import {crashLabels} from '../game/crashFeedback';
+  import DangerVignette from './DangerVignette.svelte';
+  import { chaserAppearance } from '../game/chaserAppearance';
 
   let {
     onAction,
@@ -27,7 +30,14 @@
   // The sim runs in px/s; ~0.025 m per px puts the top speed near 38 km/h.
   const kmh = $derived(Math.max(0, Math.round((bike?.speed ?? 0) * 0.09)));
   const progress = $derived(Math.min(100, Math.max(0, ($snapshot?.progress ?? 0) * 100)));
-  const danger = $derived($snapshot ? chaseGap < 420 : false);
+  const danger = $derived($room?.phase === 'playing' && !!$snapshot && chaseGap <= 300);
+  const chaser = $derived(chaserAppearance($snapshot?.progress ?? 0).label);
+  const jumpLabel = $derived.by(() => {
+    if (!bike) return '等待开始';
+    const labels = {ready:'可以戳地 · 效率 '+Math.round(bike.jumpEfficiency*100)+'%',airborne:'腾空中 · 落地后再跳',cooldown:'冷却 '+(bike.jumpCooldownMs/1000).toFixed(1)+'s',no_support:'嘴够不到地面 · 调整姿态',resetting:'正在恢复'};
+    return labels[bike.jumpStatus];
+  });
+
   const role = $derived<Role | ''>($me?.role ?? '');
   const roleColor = $derived(role ? ROLE_META[role].color : 'var(--c-ink-soft)');
 
@@ -75,6 +85,7 @@
 {#if $room}
   {@const currentRoom = $room}
   <div class="hud">
+    <DangerVignette distance={chaseGap} active={danger} />
     <div class="hud-top">
       <div class="rider-card" style:--role={roleColor}>
         <span class="rider-role">{role ? ROLE_META[role].label : '观众'}</span>
@@ -132,11 +143,11 @@
       <div class="hud-left">
         {#if role === 'body'}
           <div class="status-pill">
-            倾角
+            {bike?.grounded ? '地面平衡' : '空中修正'} · {Math.round((bike?.angle ?? 0)*180/Math.PI)}°
             <span class="lean-track">
               <span
                 class="lean-needle"
-                style="left: {50 + Math.min(50, Math.max(-50, (bike?.lean ?? 0) * 50))}%"
+                style="left: {50 + Math.min(50, Math.max(-50, ((bike?.angle ?? 0)-(bike?.slope ?? 0)) / .6 * 50))}%"
               ></span>
             </span>
           </div>
@@ -144,10 +155,20 @@
         {#if role === 'beak'}
           <div class="status-pill{bike?.canJump ? ' ready' : ''}">
             <span class="lamp"></span>
-            {bike?.canJump ? '可以戳地' : '冷却 / 腾空'}
+            {jumpLabel}
           </div>
         {/if}
 
+        <div class="status-pill">{chaser}距离 {Math.round(chaseGap)} 米</div>
+        {#if bike?.hazardImpact}
+          <div class="status-pill">{bike.hazardImpact==='tide'?'海浪冲击 · 车速下降，保持平衡':'荆棘缠轮 · 车速下降，下次起跳越过'}</div>
+        {/if}
+        {#if bike?.descentRisk !== 'safe' && bike?.descentRisk}
+          <div class="status-pill" style="border-color: #d88435; color: #8d321d">{bike.descentRisk==='danger'?'高速下扎！立即松开踩踏':'陡坡 · 松开踩踏减速，落地对齐坡面'}</div>
+        {/if}
+        {#if bike?.jumpStatus === 'resetting' && bike.lastCrashReason}
+          <div class="status-pill" style="color: #a13624">{crashLabels[bike.lastCrashReason]}</div>
+        {/if}
         <div class="mate-pills">
           {#each currentRoom.players as player (player.id)}
             <div
@@ -163,7 +184,7 @@
         </div>
       </div>
 
-      <Controls role={role} canJump={bike?.canJump ?? false} {onAction} />
+      <Controls role={role} canJump={bike?.canJump ?? false} disabled={currentRoom.phase !== 'playing' || !$connected} {jumpLabel} {onAction} />
     </div>
 
     {#if currentRoom.phase === 'countdown'}

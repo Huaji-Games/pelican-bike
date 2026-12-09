@@ -1,5 +1,6 @@
 import Matter from 'matter-js';
-import type { GameMap, GameSnapshot, RoomPhase } from '@pelicant/shared';
+import { hazardPhase, type Obstacle } from '@pelicant/shared';
+import type { GameMap, GameSnapshot, JumpStatus, RoomPhase } from '@pelicant/shared';
 import { PHYSICS, type PhysicsConfig } from './config';
 
 const { Engine, Bodies, Body, Composite, Constraint, Query } = Matter;
@@ -12,13 +13,17 @@ export interface SimInput {
 
 export type MatchOutcome = { result: 'win' | 'lose'; reason: string };
 
+interface Vec {
+  x: number;
+  y: number;
+}
+
 /**
  * Server-authoritative bike powered by Matter.js.
  *
  * The frame and both wheels are real rigid bodies joined by zero-length axle
  * constraints. Terrain segments become static rectangles. Inputs apply forces;
- * the beak jump is a short downward ray plus an equivalent impulse, as
- * described in the product doc.
+ * the beak uses a pose-dependent support ray and an off-centre physical impulse.
  */
 export class Simulation {
   private readonly engine: Matter.Engine;
@@ -26,17 +31,29 @@ export class Simulation {
   private readonly rear: Matter.Body;
   private readonly front: Matter.Body;
   private readonly terrain: Matter.Body[] = [];
+  private readonly hazards: {body:Matter.Body; obstacle:Obstacle; touching:boolean}[] = [];
+  private hazardHits = 0;
+  private hazardImpact: 'tide' | 'thorns' | null = null;
+  private hazardUntil = 0;
   private readonly map: GameMap;
   private readonly config: PhysicsConfig;
 
   private elapsed = 0;
+  private airborneMs = 0;
+  private descentLoadMs = 0;
+  private lastCrashReason: 'hard_landing' | 'overspeed_descent' | 'head_impact' | 'overturn' | 'fall' | null = null;
   private chaseX: number;
+  private furthestProgress = 0;
   private crashCount = 0;
   private checkpointX: number;
   private jumpCooldownMs = 0;
+  private jumpCount = 0;
   private tippedForMs = 0;
   private resetGuardMs = 0;
   private driveSpeed = 0;
+  private bodyLean = 0;
+  private jumpLocked = false;
+  private leftGroundSinceJump = false;
   private outcome: MatchOutcome | null = null;
 
   constructor(map: GameMap, config: PhysicsConfig = PHYSICS) {
@@ -92,43 +109,46 @@ export class Simulation {
 
     const grounded = this.isGrounded();
     const angle = normalizeAngle(this.chassis.angle);
-
-    if (this.resetGuardMs === 0) {
-      if (input.pedal && grounded) {
-        this.driveSpeed = Math.min(
-          this.config.maxSpeed,
-          this.driveSpeed + this.config.accel * dt,
-        );
-      } else {
-        this.driveSpeed = Math.max(0, this.driveSpeed - 260 * dt);
+    const slope = this.supportAngle();
+    const incoming = this.assemblyVelocity();
+    if (!grounded) this.airborneMs += ms;
+    else if (this.airborneMs > 0) {
+      if(this.airborneMs >= 100 && this.resetGuardMs === 0){
+        const impact = Math.max(0,incoming.y*Math.cos(slope)-incoming.x*Math.sin(slope))*60;
+        const error = Math.abs(normalizeAngle(angle-slope));
+        if(impact > 700 || (impact > 330 && error > .48) || (impact > 530 && Math.abs(incoming.x)*60 > this.config.descentSafeSpeed) || (slope>.28 && impact>240 && Math.abs(incoming.x)*60>this.config.descentSafeSpeed)) this.crash('hard_landing');
       }
-
-      if (grounded) {
-        const v = this.chassis.velocity;
-        Body.setVelocity(this.chassis, { x: this.driveSpeed / 60, y: v.y });
-        const omega = this.driveSpeed / 60 / this.config.wheelRadius;
-        Body.setAngularVelocity(this.rear, omega);
-        Body.setAngularVelocity(this.front, omega);
-      }
+      this.airborneMs = 0;
     }
+    const downhillRisk = grounded && slope > .28 && Math.abs(incoming.x)*60 > this.config.descentSafeSpeed;
+    this.descentLoadMs = downhillRisk ? this.descentLoadMs + ms*clamp((Math.abs(incoming.x)*60-this.config.descentSafeSpeed)/90,0,2.5) : Math.max(0,this.descentLoadMs-ms*2);
+    if(this.resetGuardMs===0 && this.descentLoadMs>650) this.crash('overspeed_descent');
 
-    // Lean input plus a gentle self-righting torque so the bike is not a
-    // balancing act with zero margin.
-    this.chassis.torque +=
-      input.lean * this.config.leanTorque - angle * this.config.selfRightTorque;
-    Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity * 0.9);
-
-    if (input.jump && grounded && this.jumpCooldownMs === 0 && this.resetGuardMs === 0) {
-      this.tryBeakJump(grounded);
+    if (this.jumpLocked) {
+      if (!grounded) this.leftGroundSinceJump = true;
+      if (grounded && this.leftGroundSinceJump && this.jumpCooldownMs === 0) this.jumpLocked = false;
+    }
+    this.bodyLean += (clamp(input.lean, -1, 1) - this.bodyLean) * (1 - Math.exp(-dt * 9));
+    if (this.resetGuardMs === 0) {
+      this.applyDrive(input.pedal, dt);
+      // Apply a bounded torque, never a horizontal midair velocity correction.
+      const inertia = this.assemblyInertia();
+      const angularAccel = this.bodyLean * (grounded ? 7 : 12) + (downhillRisk ? 7 * clamp((Math.abs(incoming.x)*60-this.config.descentSafeSpeed)/150,0,2) : 0);
+      const recovery = grounded ? -normalizeAngle(angle - this.supportAngle()) * 3 : 0;
+      this.chassis.torque += inertia * (angularAccel + recovery - this.chassis.angularVelocity * 60 * (grounded ? 2.5 : 1.1)) / 1e6;
+      if (input.jump && this.jumpStatus() === 'ready') this.tryBeakJump(dt);
     }
 
     Engine.update(this.engine, ms);
+    this.updateHazards();
     Body.setAngularVelocity(
       this.chassis,
-      clamp(this.chassis.angularVelocity, -0.2, 0.2),
+      clamp(this.chassis.angularVelocity, -this.config.maxAngularSpeed / 60, this.config.maxAngularSpeed / 60),
     );
 
-    if (Math.abs(normalizeAngle(this.chassis.angle)) > this.config.crashAngle) {
+    this.furthestProgress = Math.max(this.furthestProgress, this.progress());
+
+    if (grounded && Math.abs(normalizeAngle(this.chassis.angle-this.supportAngle())) > this.config.crashAngle) {
       this.tippedForMs += ms;
     } else {
       this.tippedForMs = 0;
@@ -137,14 +157,21 @@ export class Simulation {
       this.resetGuardMs === 0 &&
       (this.tippedForMs > this.config.crashDelayMs || this.chassis.position.y > this.config.killY)
     ) {
-      this.crash();
+      this.crash(this.chassis.position.y > this.config.killY ? 'fall' : 'overturn');
     }
+
+    const headX=this.chassis.position.x+Math.cos(this.chassis.angle)*34+Math.sin(this.chassis.angle)*66;
+    const headY=this.chassis.position.y+Math.sin(this.chassis.angle)*34-Math.cos(this.chassis.angle)*66;
+    const headGround=this.groundAt(headX);
+    if(this.resetGuardMs===0 && headGround!==null && headY+12>headGround && Math.abs(normalizeAngle(this.chassis.angle-this.supportAngle()))>.7) this.crash('head_impact');
 
     for (const cp of this.map.checkpoints) {
       if (this.chassis.position.x >= cp) this.checkpointX = Math.max(this.checkpointX, cp);
     }
 
-    this.chaseX += this.config.chaseSpeed * dt;
+    const chaseSpeed = this.config.chaseSpeed +
+      (this.config.chaseMaxSpeed - this.config.chaseSpeed) * this.furthestProgress;
+    this.chaseX += chaseSpeed * dt;
     if (this.chassis.position.x >= this.map.finishX) {
       this.outcome = { result: 'win', reason: 'finish' };
     } else if (this.chaseX >= this.chassis.position.x) {
@@ -154,6 +181,7 @@ export class Simulation {
 
   snapshot(matchId: string, tick: number, phase: RoomPhase): GameSnapshot {
     const angle = normalizeAngle(this.chassis.angle);
+    const jumpStatus = this.jumpStatus();
     return {
       matchId,
       tick,
@@ -172,9 +200,19 @@ export class Simulation {
           y: this.rear.position.y,
           angle: this.rear.angle,
         },
-        lean: clamp(angle / 0.6, -1, 1),
+        lean: this.bodyLean,
+        grounded: this.isGrounded(),
+        jumpEfficiency: jumpStatus === 'ready' ? this.jumpEfficiency() : 0,
         speed: this.speed(),
-        canJump: this.isGrounded() && this.jumpCooldownMs === 0,
+        canJump: jumpStatus === 'ready',
+        jumpStatus,
+        jumpCooldownMs: Math.ceil(this.jumpCooldownMs),
+        jumpCount: this.jumpCount,
+        slope: this.supportAngle(),
+        descentRisk: this.descentLoadMs>160 ? 'danger' : this.supportAngle()>.28 ? 'caution' : 'safe',
+        lastCrashReason: this.lastCrashReason,
+        hazardHits: this.hazardHits,
+        hazardImpact: this.elapsed*1000 < this.hazardUntil ? this.hazardImpact : null,
       },
       chaseX: this.chaseX,
       progress: this.progress(),
@@ -195,6 +233,8 @@ export class Simulation {
   getCrashCount(): number {
     return this.crashCount;
   }
+
+  getFurthestProgress(): number { return this.furthestProgress; }
 
   progress(): number {
     const span = this.map.finishX - this.map.spawn.x;
@@ -246,61 +286,139 @@ export class Simulation {
           isStatic: true,
           friction: 0.8,
           label: o.type,
+          isSensor: o.type === 'tide' || o.type === 'thorns',
         }),
       );
+      if(o.type==='tide'||o.type==='thorns') this.hazards.push({body:bodies[bodies.length-1]!,obstacle:o,touching:false});
     }
     return bodies;
   }
 
-  private isGrounded(): boolean {
-    const reach = this.config.wheelRadius + 8;
-    return [this.rear, this.front].some((wheel) => {
-      const hits = Query.ray(
-        this.terrain,
-        wheel.position,
-        { x: wheel.position.x, y: wheel.position.y + reach },
-        1,
-      );
-      return hits.length > 0;
-    });
+  private updateHazards(): void {
+    for(const hazard of this.hazards){
+      const active=hazardPhase(hazard.obstacle,this.elapsed*1000)==='active';
+      const touching=active && Query.collides(hazard.body,[this.chassis,this.rear,this.front]).length>0;
+      if(touching && !hazard.touching && this.resetGuardMs===0){
+        this.hazardHits++;
+        this.hazardImpact=hazard.obstacle.type as 'tide'|'thorns';
+        this.hazardUntil=this.elapsed*1000+1100;
+        this.driveSpeed*=hazard.obstacle.type==='tide'?.55:.45;
+        for(const body of [this.chassis,this.rear,this.front]) Body.setVelocity(body,{x:body.velocity.x*.55,y:body.velocity.y});
+        Body.setAngularVelocity(this.chassis,this.chassis.angularVelocity+(hazard.obstacle.type==='tide'?-.018:.022));
+      }
+      hazard.touching=touching;
+    }
   }
 
-  private tryBeakJump(grounded: boolean): void {
+  private wheelGrounded(wheel: Matter.Body): boolean {
+    const slope=this.supportAngleAt(wheel.position.x);
+    const down={x:-Math.sin(slope),y:Math.cos(slope)};
+    if(wheel.velocity.x*down.x+wheel.velocity.y*down.y < -1.5) return false;
+    const reach=this.config.wheelRadius+5;
+    return Query.ray(this.terrain,wheel.position,{x:wheel.position.x+down.x*reach,y:wheel.position.y+down.y*reach},2).length>0;
+  }
+  private isGrounded(): boolean {return this.wheelGrounded(this.rear)||this.wheelGrounded(this.front);}
+  private supportAngleAt(x:number):number {
+    const seg=this.map.terrain.find(s=>x>=Math.min(s.from.x,s.to.x)&&x<=Math.max(s.from.x,s.to.x));
+    return seg?Math.atan2(seg.to.y-seg.from.y,seg.to.x-seg.from.x):0;
+  }
+  private supportAngle():number {return this.supportAngleAt(this.chassis.position.x);}
+  private assemblyVelocity():Vec {
+    const mass=this.assemblyMass();
+    return [this.chassis,this.rear,this.front].reduce((v,b)=>({x:v.x+b.velocity.x*b.mass/mass,y:v.y+b.velocity.y*b.mass/mass}),{x:0,y:0});
+  }
+
+  private assemblyMass(): number { return this.chassis.mass + this.rear.mass + this.front.mass; }
+
+  private assemblyInertia(): number {
+    return this.chassis.inertia + [this.rear,this.front].reduce((sum,w) =>
+      sum + w.mass * ((w.position.x-this.chassis.position.x)**2 + (w.position.y-this.chassis.position.y)**2), 0);
+  }
+
+  private applyDrive(pedal: boolean, dt: number): void {
+    const grounded = this.isGrounded();
+    const slope=this.supportAngle();
+    const gravity=grounded?this.config.downhillAccel*Math.sin(slope):0;
+    if(grounded){
+      const cap=slope>.12?this.config.downhillMaxSpeed:this.config.maxSpeed;
+      this.driveSpeed=clamp(this.driveSpeed+((pedal?this.config.accel:-260)+gravity)*dt,0,cap);
+    }else if(!pedal) this.driveSpeed=Math.max(0,this.driveSpeed-260*dt);
     if (!grounded) return;
-    const beak = {
-      x:
-        this.chassis.position.x +
-        Math.cos(this.chassis.angle) * (this.config.chassisWidth / 2 + 14) -
-        Math.sin(this.chassis.angle) * this.config.wheelOffsetY,
-      y:
-        this.chassis.position.y +
-        Math.sin(this.chassis.angle) * (this.config.chassisWidth / 2 + 14) +
-        Math.cos(this.chassis.angle) * this.config.wheelOffsetY,
-    };
-    const hits = Query.ray(
-      this.terrain,
-      beak,
-      { x: beak.x, y: beak.y + this.config.beakReach },
-      2,
-    );
-    if (hits.length === 0) return;
-
-    const efficiency = clamp(1 - Math.abs(normalizeAngle(this.chassis.angle)) / 0.9, 0.15, 1);
-    const v = this.chassis.velocity;
-    Body.setVelocity(this.chassis, {
-      x: v.x + 1.1 * efficiency,
-      y: -this.config.jumpVelocity * efficiency,
-    });
-    Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + 0.004);
-    this.jumpCooldownMs = this.config.jumpCooldownMs;
+    Body.setVelocity(this.chassis, {x:this.driveSpeed / 60,y:this.chassis.velocity.y});
+    const omega=this.driveSpeed / 60 / this.config.wheelRadius;
+    Body.setAngularVelocity(this.rear,omega);
+    Body.setAngularVelocity(this.front,omega);
   }
 
-  private crash(): void {
+  private beakContact(): { point: Vec; normal: Vec } | null {
+    const angle = this.chassis.angle + this.bodyLean * .12;
+    const origin = {
+      x:this.chassis.position.x + Math.cos(this.chassis.angle)*42 - Math.sin(this.chassis.angle)*8,
+      y:this.chassis.position.y + Math.sin(this.chassis.angle)*42 + Math.cos(this.chassis.angle)*8,
+    };
+    const dir = {x:-Math.sin(angle),y:Math.cos(angle)};
+    if (dir.y < .25) return null;
+    let nearest: {point:Vec;normal:Vec;distance:number} | null = null;
+    for (const seg of this.map.terrain) {
+      const edge = {x:seg.to.x-seg.from.x,y:seg.to.y-seg.from.y};
+      const cross = dir.x*edge.y-dir.y*edge.x;
+      if (Math.abs(cross)<1e-6) continue;
+      const offset={x:seg.from.x-origin.x,y:seg.from.y-origin.y};
+      const distance=(offset.x*edge.y-offset.y*edge.x)/cross;
+      const u=(offset.x*dir.y-offset.y*dir.x)/cross;
+      if(distance<0 || distance>this.config.beakReach || u<0 || u>1) continue;
+      const len=Math.hypot(edge.x,edge.y);
+      const normal={x:edge.y/len,y:-edge.x/len};
+      if (!nearest || distance<nearest.distance) nearest={point:{x:origin.x+dir.x*distance,y:origin.y+dir.y*distance},normal,distance};
+    }
+    return nearest;
+  }
+
+  private jumpEfficiency(): number {
+    const relative=Math.abs(normalizeAngle(this.chassis.angle-this.supportAngle()));
+    if(relative>1.1 || !this.beakContact()) return 0;
+    return clamp(1-Math.max(0,relative-Math.PI/12)/.95,.25,1);
+  }
+
+  private jumpStatus(): JumpStatus {
+    if (this.resetGuardMs > 0) return 'resetting';
+    if (this.jumpCooldownMs > 0) return 'cooldown';
+    if (!this.isGrounded() || this.jumpLocked) return 'airborne';
+    if (!this.beakContact() || this.jumpEfficiency() === 0) return 'no_support';
+    return 'ready';
+  }
+
+  private tryBeakJump(dt: number): void {
+    const hit=this.beakContact();
+    if(!hit) return;
+    const efficiency=this.jumpEfficiency();
+    const direction={x:hit.normal.x*.5,y:-Math.sqrt(1-(hit.normal.x*.5)**2)};
+    const magnitude=this.assemblyMass()*this.config.jumpVelocity*60*efficiency/(dt*1e6);
+    // The flexible neck transfers support to the front of the frame. Limiting
+    // this lever prevents an unavoidable full backflip on every jump.
+    const lever=this.config.jumpLever;
+    const point={x:this.chassis.position.x+Math.cos(this.chassis.angle)*lever,y:this.chassis.position.y+Math.sin(this.chassis.angle)*lever};
+    Body.applyForce(this.chassis,point,{x:direction.x*magnitude,y:direction.y*magnitude});
+    this.jumpCount++;
+    this.jumpCooldownMs=this.config.jumpCooldownMs;
+    this.jumpLocked=true;
+    this.leftGroundSinceJump=false;
+  }
+
+  private crash(reason: NonNullable<Simulation['lastCrashReason']> = 'overturn'): void {
+    this.lastCrashReason = reason;
+    this.airborneMs = 0;
+    this.descentLoadMs = 0;
     this.crashCount += 1;
     this.tippedForMs = 0;
     this.resetGuardMs = 900;
     this.jumpCooldownMs = 0;
+    this.bodyLean = 0;
+    this.hazardUntil = 0;
+    for(const hazard of this.hazards) hazard.touching=false;
     this.driveSpeed = 0;
+    this.jumpLocked = false;
+    this.leftGroundSinceJump = false;
 
     const x = this.checkpointX;
     const ground = this.groundAt(x) ?? this.map.spawn.y;
@@ -311,6 +429,7 @@ export class Simulation {
     Body.setAngle(this.chassis, 0);
     Body.setVelocity(this.chassis, { x: 0, y: 0 });
     Body.setAngularVelocity(this.chassis, 0);
+    this.chassis.force.x = this.chassis.force.y = this.chassis.torque = 0;
 
     for (const [wheel, offset] of [
       [this.rear, -half],
@@ -320,6 +439,7 @@ export class Simulation {
       Body.setAngle(wheel, 0);
       Body.setVelocity(wheel, { x: 0, y: 0 });
       Body.setAngularVelocity(wheel, 0);
+      wheel.force.x = wheel.force.y = wheel.torque = 0;
     }
   }
 

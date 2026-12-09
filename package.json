@@ -1,6 +1,6 @@
 {
   "name": "pelicant-ride",
-  "version": "0.1.0",
+  "version": "0.1.10",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.8.1",
@@ -10,10 +10,12 @@
     "build": "pnpm --filter @pelicant/backend run build && pnpm --filter @pelicant/frontend run build",
     "start": "pnpm --filter @pelicant/backend run start",
     "smoke": "node scripts/smoke.mjs",
-    "typecheck": "pnpm --filter @pelicant/backend run typecheck && pnpm --filter @pelicant/frontend run typecheck"
+    "typecheck": "pnpm --filter @pelicant/backend run typecheck && pnpm --filter @pelicant/frontend run typecheck",
+    "test": "pnpm --filter @pelicant/backend run test"
   },
   "devDependencies": {
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "matter-js": "^0.20.0"
   },
   "engines": {
     "node": ">=22"

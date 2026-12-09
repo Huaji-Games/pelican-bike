@@ -14,11 +14,6 @@ const TOKEN_KEY = 'pelicant.token';
 
 export const connected = writable(false);
 export const sessionReady = writable(false);
-/**
- * True while a deliberate leave is in flight. The lobby clears its room after
- * navigating home, and the home page uses this to avoid bouncing straight back
- * into the lobby at the moment the room is cleared.
- */
 export const leavingRoom = writable(false);
 export const playerId = writable<string | null>(null);
 export const room = writable<RoomView | null>(null);
@@ -87,10 +82,7 @@ export function initGame(): void {
     connected.set(true);
     void resume();
   });
-  socket.on('disconnect', () => {
-    connected.set(false);
-    sessionReady.set(false);
-  });
+  socket.on('disconnect', () => { connected.set(false); sessionReady.set(false); });
 
   socket.on('room:update', (next) => {
     room.set(next);
@@ -120,6 +112,7 @@ export function initGame(): void {
 export async function createRoom(nickname: string): Promise<void> {
   error.set(null);
   try {
+    clearSession();
     const info = await request<SessionInfo>((ack) =>
       getSocket().emit('room:create', { nickname }, ack),
     );
@@ -132,6 +125,7 @@ export async function createRoom(nickname: string): Promise<void> {
 export async function joinRoom(code: string, nickname: string): Promise<void> {
   error.set(null);
   try {
+    clearSession();
     const info = await request<SessionInfo>((ack) =>
       getSocket().emit('room:join', { code, nickname }, ack),
     );

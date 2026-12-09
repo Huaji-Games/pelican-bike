@@ -53,7 +53,9 @@ export function registerHandlers(io: IO, manager: RoomManager): void {
     });
 
     socket.on('game:input', (msg) => {
-      if (!ACTIONS.includes(msg.action)) return;
+      if (!msg || !ACTIONS.includes(msg.action) ||
+        !Number.isSafeInteger(msg.seq) || msg.seq <= 0 ||
+        typeof msg.pressed !== 'boolean') return;
       manager.input(socket.id, msg);
     });
 
