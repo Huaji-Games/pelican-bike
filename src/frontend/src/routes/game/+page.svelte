@@ -4,9 +4,11 @@
   import { get } from 'svelte/store';
   import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';
   import Hud from '#lib/components/Hud.svelte';
+  import ResultModal from '#lib/components/ResultModal.svelte';
+  import { createMatchStats, pickHighlight, resetMatchStats } from '#lib/game/highlights.ts';
   import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
-  import { finish, room, sessionReady, snapshot } from '#lib/state/game.ts';
+  import { finish, leaveRoom, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
   import { syncThemeColor } from '#lib/theme.ts';
 
   let container = $state<HTMLDivElement | null>(null);
@@ -14,6 +16,43 @@
   let mapError = $state<string | null>(null);
   let seq = 0;
   let game: import('phaser').Game | null = null;
+
+  // Flavour numbers for the result card, derived from the snapshot stream.
+  const stats = createMatchStats();
+  let seenMatch = '';
+  let prevBeak = false;
+
+  $effect(() => {
+    const snap = $snapshot;
+    if (!snap) return;
+
+    if (snap.matchId !== seenMatch) {
+      seenMatch = snap.matchId;
+      resetMatchStats(stats);
+      prevBeak = false;
+    }
+    if (snap.phase !== 'playing') return;
+
+    stats.maxSpeedKmh = Math.max(stats.maxSpeedKmh, snap.bike.speed * 0.09);
+    const gap = snap.bike.x - snap.chaseX;
+    if (gap < stats.minChaseGap) stats.minChaseGap = gap;
+    if (snap.crashCount > stats.crashes) stats.crashes = snap.crashCount;
+
+    const beak = snap.activity?.beak ?? false;
+    if (beak && !prevBeak) stats.jumps += 1;
+    prevBeak = beak;
+  });
+
+  const highlight = $derived($finish ? pickHighlight(stats, $finish) : null);
+
+  async function playAgain(): Promise<void> {
+    await rematch();
+  }
+
+  async function goHome(): Promise<void> {
+    await leaveRoom();
+    goto('/');
+  }
 
   onMount(() => {
     let cancelled = false;
@@ -43,13 +82,9 @@
     const current = $room;
     if (!current) {
       goto('/');
-    } else if (current.phase === 'lobby') {
-      goto('/lobby');
+      return;
     }
-  });
-
-  $effect(() => {
-    if ($finish) goto('/result');
+    if (current.phase === 'lobby') goto('/lobby');
   });
 
   $effect(() => {
@@ -113,6 +148,16 @@
   {/if}
 
   <Hud onAction={send} />
+
+  {#if $finish}
+    <ResultModal
+      finish={$finish}
+      room={$room}
+      {highlight}
+      onRematch={playAgain}
+      onHome={goHome}
+    />
+  {/if}
 </div>
 
 <style lang="scss">
