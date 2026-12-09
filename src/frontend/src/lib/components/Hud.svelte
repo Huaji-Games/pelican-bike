@@ -144,10 +144,13 @@
         {#if role === 'body'}
           <div class="status-pill">
             {bike?.grounded ? '地面平衡' : '空中修正'} · {Math.round((bike?.angle ?? 0)*180/Math.PI)}°
-            <span class="lean-track">
+            <span class="lean-track" title="重心：左=后仰 右=前倾">
+              <!-- Body lean is a held posture, so show where the weight actually is
+                   plus a neutral tick, rather than a spring that always centres. -->
+              <span class="lean-zero"></span>
               <span
                 class="lean-needle"
-                style="left: {50 + Math.min(50, Math.max(-50, ((bike?.angle ?? 0)-(bike?.slope ?? 0)) / .6 * 50))}%"
+                style="left: {50 + Math.min(50, Math.max(-50, (bike?.lean ?? 0) * 50))}%"
               ></span>
             </span>
           </div>

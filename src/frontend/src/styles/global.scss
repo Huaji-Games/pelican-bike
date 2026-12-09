@@ -601,6 +601,18 @@ a {
   border-radius: 2px;
   background: var(--c-role-body);
   transform: translateX(-50%);
+  transition: left 90ms linear;
+}
+
+/* Neutral tick, so a held posture at 0 still reads differently from a lean. */
+.lean-zero {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: 1px;
+  height: 10px;
+  background: var(--c-line);
+  transform: translateX(-50%);
 }
 
 .controls {

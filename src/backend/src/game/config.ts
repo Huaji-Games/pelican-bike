@@ -7,6 +7,27 @@ export interface PhysicsConfig {
   accel: number;
   driveResponseAccel: number;
   groundLeanAccel: number;
+  /** How fast the body player can move the centre of gravity, in lean units per
+   *  second. Lean is a continuous posture (-1 fully back .. +1 fully forward)
+   *  that holds where it is when the keys are released, so this is a slew rate,
+   *  not a spring. */
+  leanSlewRate: number;
+  /** Lean units per second of gravity pull at the reference grade. The actual
+   *  pull is scaled by (grade / referenceGrade) ^ leanSlopeCurve, so a gentle
+   *  rise barely nudges the posture while a steep one shoves it hard. */
+  leanSlopeDrift: number;
+  /** Reference grade in radians at which the drift reaches leanSlopeDrift.
+   *  Set to the steepest grade the course contains (about 36 degrees). */
+  leanSlopeReference: number;
+  /** >1 makes the grade response super-linear: small hills stay gentle, steep
+   *  hills dominate. 1 is a straight proportional response. */
+  leanSlopeCurve: number;
+  /** Extra pitch authority per radian of grade, scaled by how far the posture is
+   *  leaned. Leaning back on a climb and forward on a descent both add torque in
+   *  the direction the grade already wants to tip the bike, so climbs punish a
+   *  backward posture with a backflip and descents punish a forward posture with
+   *  a front flip. Flat ground multiplies this by zero. */
+  leanSlopeTip: number;
   /** Pitch authority while airborne, in the same units as groundLeanAccel. */
   airLeanAccel: number;
   /** Hard cap on the chassis pitch rate while airborne, in radians per physics
@@ -43,6 +64,11 @@ export const PHYSICS: PhysicsConfig = {
   accel: 260,
   driveResponseAccel: 720,
   groundLeanAccel: 18,
+  leanSlewRate: 2.4,
+  leanSlopeDrift: 1.15,
+  leanSlopeReference: .628,
+  leanSlopeCurve: 1.8,
+  leanSlopeTip: 26,
   airLeanAccel: 12,
   airMaxPitchRate: .012,
   maxAngularSpeed: 2.8,

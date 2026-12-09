@@ -40,9 +40,10 @@ const WHEEL_BASE = 110;
 
 // Pelican rig. The neck is drawn from the shoulder to the head, so NECK_TIP_*
 // controls how long it looks; NECK_STRETCH is how far the jab animation pulls
-// the head up. LEAN_* scale the body sway driven by the body player's input.
-const LEAN_SHIFT = 13;
-const LEAN_ROLL = 0.17;
+// the head up. LEAN_* scale the body sway driven by the body player's posture,
+// which is a held centre-of-gravity offset rather than a three-state key.
+const LEAN_SHIFT = 16;
+const LEAN_ROLL = 0.2;
 const NECK_BASE_X = 8;
 const NECK_BASE_Y = -42;
 const NECK_TIP_X = 32;

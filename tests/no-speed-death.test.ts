@@ -39,7 +39,7 @@ test('sustained fast downhill riding has no artificial overspeed danger state', 
   assert.equal(s.snapshot('m', 90, 'playing').bike.descentRisk, 'caution');
 });
 
-test('the first real-course hill does not reset a rider just for holding the pedal', t => {
+test('the first real-course hill does not reset a rider just for speed', t => {
   const map = JSON.parse(readFileSync(new URL('../src/backend/maps/mountain-01.json', import.meta.url), 'utf8'));
   const s: any = new Simulation(map);
   t.after(() => s.dispose());
@@ -49,8 +49,13 @@ test('the first real-course hill does not reset a rider just for holding the ped
     const b = s.snapshot('m', i, 'playing').bike;
     const jump = b.canJump && i - lastJump > 35 && targets.some((x: number) => b.x > x && b.x < x + 45);
     if (jump) lastJump = i;
-    s.step({ pedal: true, lean: 0, jump }, 1 / 60);
+    // Posture is the centre of gravity, so the body player has to steer it:
+    // pinning it at zero while the hill drags it backwards is what tips the bike.
+    const err = Math.atan2(Math.sin(b.angle - b.slope), Math.cos(b.angle - b.slope));
+    const desired = Math.max(-1, Math.min(1, -err * 3 - s.chassis.angularVelocity * 60 * 1.2));
+    const lean = Math.abs(desired - b.lean) > .12 ? Math.sign(desired - b.lean) : 0;
+    s.step({ pedal: true, lean, jump }, 1 / 60);
   }
-  assert.equal(s.getCrashCount(), 0);
+  assert.equal(s.getCrashCount(), 0, 'speed alone must not reset a rider who steers the posture');
   assert.ok(s.chassis.position.x >= 2800, 'pass the first hill and gap with no hidden speed reset');
 });

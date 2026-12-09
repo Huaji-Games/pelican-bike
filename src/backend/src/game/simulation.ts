@@ -112,7 +112,7 @@ export class Simulation {
       if (!grounded) this.leftGroundSinceJump = true;
       if (grounded && this.leftGroundSinceJump && this.jumpCooldownMs === 0) this.jumpLocked = false;
     }
-    this.bodyLean += (clamp(input.lean, -1, 1) - this.bodyLean) * (1 - Math.exp(-dt * 9));
+    this.updateBodyLean(input.lean, grounded, dt);
     if (this.resetGuardMs === 0) {
       this.applyDrive(input.pedal, dt);
       // Apply a bounded torque, never a horizontal midair velocity correction.
@@ -120,8 +120,17 @@ export class Simulation {
       // Forward speed adds no artificial pitch or reset penalty. Only player
       // controls and the rigid-body contacts determine the bike's posture.
       const angularAccel = this.bodyLean * (grounded ? this.config.groundLeanAccel : this.config.airLeanAccel);
+      // The posture is the centre of gravity, so on a grade a displaced COG tips
+      // the bike the way it is displaced: lean forward on a descent and it rolls
+      // over the front wheel, lean back on a climb and it goes over backwards.
+      // The grade magnitude scales the effect, so flat ground (zero grade) keeps
+      // the same posture perfectly safe and the same input punishes you exactly
+      // when the slope is already working against you.
+      const gradeTip = grounded
+        ? this.bodyLean * Math.abs(this.supportAngle()) * this.config.leanSlopeTip
+        : 0;
       const recovery = grounded ? -normalizeAngle(angle - this.supportAngle()) * 3 : 0;
-      this.chassis.torque += inertia * (angularAccel + recovery - this.chassis.angularVelocity * 60 * (grounded ? 2.5 : 1.1)) / 1e6;
+      this.chassis.torque += inertia * (angularAccel + gradeTip + recovery - this.chassis.angularVelocity * 60 * (grounded ? 2.5 : 1.1)) / 1e6;
       if (input.jump && this.jumpStatus() === 'ready') this.tryBeakJump(dt);
     }
 
@@ -352,6 +361,25 @@ export class Simulation {
     Body.setAngularVelocity(this.front,omega);
   }
 
+  /**
+   * Body lean is the pelican's centre of gravity, not a three-state key:
+   * -1 is fully back, +1 is fully forward, everything in between is a real
+   * posture. The body player slews it with A/D and it holds where it is left,
+   * so flat ground keeps whatever the player set. Grade drags it around, which
+   * is what makes climbs want to tip backwards and descents forwards.
+   */
+  private updateBodyLean(input: number, grounded: boolean, dt: number): void {
+    const steer = Math.abs(input) > .05 ? Math.sign(input) * this.config.leanSlewRate : 0;
+    // Climbing (negative slope) drags the weight back, descending drags it
+    // forward, flat ground contributes nothing. The pull is normalised against a
+    // reference grade and raised to a power, so a gentle rise only nudges the
+    // posture while a steep one shoves it hard. The player can always steer
+    // against it, so the grade is a pressure rather than a lock.
+    const slope = grounded ? this.supportAngle() : 0;
+    const drift = slope === 0 ? 0 : gradeDrift(slope, this.config);
+    this.bodyLean = clamp(this.bodyLean + (steer + drift) * dt, -1, 1);
+  }
+
   private beakContact(): { point: Vec; normal: Vec } | null {
     const angle = this.chassis.angle + this.bodyLean * .12;
     const origin = {
@@ -471,6 +499,19 @@ export class Simulation {
 
 function normalizeAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/**
+ * Pull on the body posture from a grade, in lean units per second.
+ *
+ * The magnitude is normalised against a reference grade and raised to a power,
+ * so the response is super-linear: gentle rises barely register while the steep
+ * descents on the course dominate. Climbing is negative (weight back), so the
+ * sign carries the direction and the player steers against it.
+ */
+export function gradeDrift(slope: number, config: PhysicsConfig): number {
+  const ratio = Math.min(1.5, Math.abs(slope) / config.leanSlopeReference);
+  return Math.sign(slope) * config.leanSlopeDrift * Math.pow(ratio, config.leanSlopeCurve);
 }
 
 function clamp(v: number, lo: number, hi: number): number {
