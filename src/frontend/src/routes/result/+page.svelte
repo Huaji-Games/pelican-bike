@@ -2,9 +2,11 @@
   import { goto } from '$app/navigation';
   import { ROLE_META, type Role } from '@pelicant/shared';
   import SceneBackdrop from '#lib/components/SceneBackdrop.svelte';
+  import {crashLabels} from '#lib/game/crashFeedback.ts';
   import { press } from '#lib/motion/actions.ts';
   import {
     finish,
+    snapshot,
     leaveRoom,
     leavingRoom,
     rematch,
@@ -110,6 +112,9 @@
           </div>
         </div>
 
+        {#if $snapshot?.bike.lastCrashReason && currentFinish.crashCount>0}
+          <p class="status-pill" style="margin-top: 16px; color: #a13624">最近翻车：{crashLabels[$snapshot.bike.lastCrashReason]}</p>
+        {/if}
         {#if $room}
           <div class="scoreboard">
             {#each $room.players as player (player.id)}

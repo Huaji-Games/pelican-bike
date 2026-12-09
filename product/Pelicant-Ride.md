@@ -1,6 +1,6 @@
 # Pelican’t Ride｜不会骑车的鹈鹕
 
-> 三人实时联机合作物理游戏 / 一周游戏黑客松制作文档
+> 三人实时联机合作物理游戏 · 一周游戏黑客松制作文档
 
 版本：v1.0（设计草案）  
 平台：桌面及移动端 Web  
@@ -144,7 +144,7 @@ flowchart TD
 
 | 模块 | 技术 | 用途 |
 |---|---|---|
-| Web UI | SvelteKit（SSG）+ Svelte 5 + Vite + TypeScript + SCSS | 首页、大厅、HUD、结算 |
+| Web UI | React + Vite + TypeScript + SCSS | 首页、大厅、HUD、结算 |
 | 游戏渲染 | Phaser | 场景、摄像机、精灵、动画、粒子、音效 |
 | 权威物理 | Matter.js（服务端独立运行） | 刚体、约束、碰撞、地形 |
 | 服务端 | Node.js + TypeScript + Express | HTTP、健康检查、房间管理 |
@@ -154,13 +154,13 @@ flowchart TD
 
 不需要数据库、Redis、账号系统、微服务。Colyseus 是可选替代，但本项目优先使用 Socket.IO 自行实现简单房间逻辑。客户端 Phaser 不再独立模拟权威自行车物理，避免两套物理状态冲突。
 
-参考文档：[Phaser](https://docs.phaser.io/) / [Matter.js](https://brm.io/matter-js/docs/) / [Socket.IO](https://socket.io/docs/v4/)
+参考文档：[Phaser](https://docs.phaser.io/) · [Matter.js](https://brm.io/matter-js/docs/) · [Socket.IO](https://socket.io/docs/v4/)
 
 ### 6.1 目录结构
 
 ```text
 pelicant-ride/
-  package.json             # pnpm workspaces
+  package.json             # npm workspaces
   client/
     src/
       pages/               # Home, Lobby, Game, Result
@@ -359,7 +359,7 @@ Matter.js 内部单位与 px/s 不完全等同；应通过固定步长和实际�
 
 ## 11. 部署
 
-建议沿用单台 Ubuntu VPS，nginx 提供构建后的静态文件并代理 Socket.IO，Node 监听 `127.0.0.1:$PORT`（默认 3001，由环境变量配置），由 PM2 管理。域名使用 HTTPS，同源连接避免不必要的 CORS 问题。
+建议沿用单台 Ubuntu VPS，nginx 提供 Vite 静态文件并代理 Socket.IO，Node 仅监听 127.0.0.1:3001，由 PM2 管理。域名使用 HTTPS，同源连接避免不必要的 CORS 问题。
 
 ```nginx
 # 放在 nginx http 上下文

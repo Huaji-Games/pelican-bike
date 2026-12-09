@@ -47,6 +47,8 @@ export interface WheelSnapshot {
   angle: number;
 }
 
+export type JumpStatus = 'ready' | 'airborne' | 'cooldown' | 'no_support' | 'resetting';
+
 export interface BikeSnapshot {
   x: number;
   y: number;
@@ -54,8 +56,18 @@ export interface BikeSnapshot {
   frontWheel: WheelSnapshot;
   rearWheel: WheelSnapshot;
   lean: number;
+  grounded: boolean;
+  jumpEfficiency: number;
   speed: number;
   canJump: boolean;
+  jumpStatus: JumpStatus;
+  jumpCooldownMs: number;
+  jumpCount: number;
+  slope: number;
+  descentRisk: 'safe' | 'caution' | 'danger';
+  lastCrashReason: 'hard_landing' | 'overspeed_descent' | 'head_impact' | 'overturn' | 'fall' | null;
+  hazardHits: number;
+  hazardImpact: 'tide' | 'thorns' | null;
 }
 
 export interface RoleActivity {
@@ -69,13 +81,12 @@ export interface GameSnapshot {
   tick: number;
   serverTime: number;
   bike: BikeSnapshot;
+  activity?: RoleActivity;
   chaseX: number;
   progress: number;
   crashCount: number;
   elapsedMs: number;
   phase: RoomPhase;
-  /** Per-role input activity, used for the live teammate pills. */
-  activity?: RoleActivity;
 }
 
 export interface Countdown {
@@ -116,7 +127,11 @@ export interface Segment {
 }
 
 export interface Obstacle {
-  type: 'rock' | 'bomb';
+  type: 'rock' | 'bomb' | 'reef' | 'driftwood' | 'tide' | 'root' | 'log' | 'thorns';
+  cycleMs?: number;
+  activeMs?: number;
+  warningMs?: number;
+  offsetMs?: number;
   x: number;
   y: number;
   width: number;

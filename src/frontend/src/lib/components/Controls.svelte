@@ -4,10 +4,14 @@
   let {
     role,
     canJump,
+    disabled = false,
+    jumpLabel = '等待接地',
     onAction,
   }: {
     role: Role | '';
     canJump: boolean;
+    disabled?: boolean;
+    jumpLabel?: string;
     onAction: (action: InputAction, pressed: boolean) => void;
   } = $props();
 
@@ -21,7 +25,7 @@
   }
 
   function press(action: InputAction): void {
-    if (held.has(action)) return;
+    if (disabled || held.has(action)) return;
     held.add(action);
     onAction(action, true);
     sync();
@@ -44,6 +48,7 @@
   }
 
   $effect(() => {
+    const available = !disabled;
     const map: Record<string, InputAction> = {};
     if (role === 'feet') map['Space'] = 'pedal';
     if (role === 'beak') map['Space'] = 'jump';
@@ -58,7 +63,7 @@
       const action = map[event.code];
       if (!action) return;
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat || !available) return;
       press(action);
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -98,6 +103,7 @@
 <div class="controls" style:--role={accent}>
   {#if role === 'feet'}
     <button
+      disabled={disabled}
       class="control-btn{heldView.includes('pedal') ? ' held' : ''}"
       onpointerdown={(event) => down(event, 'pedal')}
       onpointerup={() => release('pedal')}
@@ -147,7 +153,6 @@
   {#if role === 'beak'}
     <button
       class="control-btn{heldView.includes('jump') ? ' held' : ''}"
-      disabled={!canJump}
       onpointerdown={(event) => down(event, 'jump')}
       onpointerup={() => release('jump')}
       onpointercancel={() => release('jump')}
@@ -159,7 +164,7 @@
         {#if canJump}
           <kbd class="keycap">Space</kbd>
         {:else}
-          冷却中
+          {jumpLabel}
         {/if}
       </span>
     </button>

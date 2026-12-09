@@ -1,14 +1,12 @@
+import {jumpTargets,shouldPedal,balanceInput} from './course-driver.mjs';
 // End-to-end smoke test: three socket.io clients create a room, pick roles,
 // ready up, start a match, pedal/jump, and expect a win.
 //
-// Usage: start the server, then `pnpm smoke`.
+// Usage: start the server, then `npm run smoke`.
 import { io } from 'socket.io-client';
 
-const URL =
-  process.env.SMOKE_URL ??
-  process.env.BACKEND_URL ??
-  `http://127.0.0.1:${process.env.PORT ?? 3001}`;
-const TIMEOUT_MS = 35_000;
+const URL = process.env.SMOKE_URL ?? 'http://127.0.0.1:3001';
+const TIMEOUT_MS = 90_000;
 
 const log = (...args) => console.log('[smoke]', ...args);
 
@@ -54,10 +52,13 @@ try {
   await ack(feet, 'game:start');
   log('match started');
 
+  const map=await (await fetch(URL+'/api/maps/mountain-01')).json();
+  const targets=jumpTargets(map);
   let latest = null;
   let finish = null;
   feet.on('game:state', (snapshot) => {
     latest = snapshot;
+    if(process.env.SMOKE_TRACE && snapshot.tick%15===0) log('trace',Math.round(snapshot.bike.x),snapshot.bike.angle.toFixed(2),snapshot.bike.jumpStatus,snapshot.bike.jumpCount,snapshot.crashCount,'speed',Math.round(snapshot.bike.speed),'traps',snapshot.bike.hazardHits);
   });
   feet.on('game:finish', (result) => {
     finish = result;
@@ -69,13 +70,26 @@ try {
     socket.emit('game:input', { seq, action, pressed });
   };
 
-  const pedalTimer = setInterval(() => send(feet, 'pedal', true), 80);
+  const pedalTimer = setInterval(() => send(feet, 'pedal', !latest || shouldPedal(map,latest.bike)), 80);
   let lastJumpAt = 0;
+  let previousAngle = 0;
+  let previousTime = 0;
+  let angularSpeed = 0;
+  feet.on('game:state', state => {
+    const seconds = (state.elapsedMs - previousTime)/1000;
+    if(seconds>0) angularSpeed = Math.atan2(Math.sin(state.bike.angle-previousAngle),Math.cos(state.bike.angle-previousAngle))/seconds;
+    previousAngle=state.bike.angle; previousTime=state.elapsedMs;
+  });
   const jumpTimer = setInterval(() => {
-    if (!latest?.bike.canJump) return;
-    if (Date.now() - lastJumpAt < 1200) return;
+    if (!latest) return;
+    const lean=balanceInput(latest.bike,angularSpeed);
+    send(body,'leanLeft',lean<0);
+    send(body,'leanRight',lean>0);
+    if (!latest.bike.canJump) return;
+    if (Date.now() - lastJumpAt < 700) return;
     const x = latest.bike.x;
-    if ((x > 1400 && x < 1490) || (x > 3100 && x < 3190)) {
+    if (targets.some(target=>x>target&&x<target+45)) {
+      log('try jump',x,latest.bike.angle);
       lastJumpAt = Date.now();
       send(beak, 'jump', true);
       setTimeout(() => send(beak, 'jump', false), 80);

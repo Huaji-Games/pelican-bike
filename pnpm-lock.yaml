@@ -166,6 +166,9 @@ importers:
 
   .:
     devDependencies:
+      matter-js:
+        specifier: ^0.20.0
+        version: 0.20.0
       socket.io-client:
         specifier: ^4.8.1
         version: 4.8.4

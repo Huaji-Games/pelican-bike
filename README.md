@@ -1,210 +1,178 @@
 # Pelican’t Ride｜不会骑车的鹈鹕
 
-三人实时联机合作物理网页游戏。三名玩家分别控制同一只鹈鹕自行车的**脚、身体、嘴**，在横版山路上逃离雪崩。
+v0.1.10：部署配置合并版，保留v0.1.9玩法。
 
-> AI 已经学会了画鹈鹕骑自行车，而三个人类还没学会怎么让它骑起来。
+v0.1.9玩法：高障碍与四组急降坡，坡前减速、落地姿态和高速翻车联动。固定三人合作，分别控制脚、身体和嘴。
 
-设计文档见 [`product/Pelicant-Ride.md`](product/Pelicant-Ride.md)。
+## 本版内容
 
-## 当前状态
+- 新增四组约24–36度的连续爬坡、坡顶与急降地形；礁石/倒木最高86。
+- 下坡会增速，全程踩踏会积累车头下扎负载并失控；需要坡前松开减速。
+- 落地按实际法向冲击和相对坡面姿态判断，危险冲击、头部触地和持续失衡会翻车。
+- 坡前有减速标识，HUD显示高速风险和翻车原因。
 
-可运行的灰盒（greybox）版本，已打通完整闭环：
+- 18000长度赛道，6处150–180宽断崖和20处地域障碍/陷阱。
+- 沙滩礁石、漂流木、预警后冲岸的海浪；森林盘根、倒木和荆棘带。
+- 海浪和荆棘有服务端碰撞与减速/失衡效果，起跳可以避开。
+- 沙滩与森林各12帧8fps循环动画，保留中点平滑过渡。
 
-- 创建 / 加入房间（6 位房间码）、选角色、准备、房主开始
-- 3 秒倒计时
-- 服务端 60 Hz Matter.js 权威物理 + 20 Hz 快照广播
-- 脚踩踏、身体前后倾、嘴戳地跳跃
-- 雪崩追赶、检查点重置、翻车计数、胜负结算、再来一局
-- 断线 15 秒重连宽限与 `session:resume`
-- SvelteKit SSG + Phaser 渲染，桌面键盘和手机触控按钮
-- 一条手工赛道 `mountain-01`
+- 踩踏采用“改进1”的直接车速控制：按住加速，松开逐渐减速；腾空不能直接改变水平速度。
+- 首页、大厅、结算使用“改进1”的排版、字体、动画与六格房间码输入。
+- 采用“改进1”的鹈鹕和自行车造型，保留倾斜及伸脖戳地动画。
+- 队友标签根据真实踩踏、倾斜、戳地状态亮起。
+- 嘴在地形支撑处施加车头冲量，起跳同时产生抬头旋转；空中不能二段跳。
+- A 后仰抬头，D 前倾压头；空中修正与落地平衡联动。
+- 起跳效率随姿态变化；HUD显示接地、腾空、车架角度和跳跃原因。
+- 六处断崖随路线加宽，障碍间保留落地和再次起跳的窗口。
 
-美术、音效、完整调参尚未开始；物理手感仍是原型值。
+- 使用提供版本的 SvelteKit 3 / Svelte 5、routes 与 lib 目录，以及 pnpm 工作区。
+- 移除 React、React Router、TSX 入口及 npm 锁文件。
+- 保留沙滩至森林平滑过渡、8帧卡通海啸与凶狼动画、近距离红色呼吸警示。
+- 保留跳跃边沿校验、重开输入清理、断线重连与结算恢复。
 
-## 技术栈
+## 运行
 
-| 层 | 技术 |
-|---|---|
-| 前端 | SvelteKit 3（adapter-static SSG）+ Svelte 5 + Vite + TypeScript + SCSS + Phaser 3 |
-| 网络 | Socket.IO v4 |
-| 服务端 | Node.js 22+ + TypeScript + Fastify |
-| 权威物理 | Matter.js（服务端独立运行） |
-| 共享类型 | `src/shared` pnpm workspace |
-| 数据 | 内存 Map，无数据库 |
+需要 Node.js 22+、pnpm 12.8.1。
 
-### 关于后端选型
+安装：pnpm install
+测试：pnpm test
+检查：pnpm typecheck
+构建：pnpm build
+启动：pnpm start
 
-产品文档最初写的是 Express。这里用 **Fastify** 替代 Express（更现代的 TS 支持、内建日志和插件），但**保留 Matter.js + Socket.IO**：
+打开 http://localhost:3001 。开发时分别执行 pnpm dev:server 和 pnpm dev:web，网页地址为 http://localhost:5173 。
 
-- 保留 Matter.js 可以直接复用文档中的权威物理方案，不必重写物理；
-- 服务端仍然只有一个权威状态源，三人看到同一辆车；
-- 曾评估过 Go + 自研物理，但物理重写和调参成本明显更高，不适合当前优先级。
+## 目录
 
-## 快速开始
+- src/frontend/src/routes：SvelteKit 首页、大厅、游戏、结算入口。
+- src/frontend/src/lib/components：Svelte HUD、操作按钮与危险提示。
+- src/frontend/src/lib/game：Phaser 场景、背景与追赶动画。
+- src/frontend/src/lib/state/game.ts：Svelte store、房间和重连逻辑。
+- src/frontend/static/assets：PNG 帧表与 GIF 动画预览。
+- src/backend/src：权威物理、房间、Socket.IO及静态页面路由。
+- src/shared/src：共享类型与协议。
+- tests：操作、重连、环境切换与追赶回归测试。
+- product/Pelicant-Ride.md：原始玩法大纲，包含尚未实现的设计目标。
 
-要求 Node.js 22+ 和 pnpm（本仓库使用 pnpm 12；可用 `corepack enable` 自动匹配 `packageManager` 版本）。
+Phaser仅在客户端动态加载，Socket.IO按需创建；静态预渲染不会启动物理或连接服务器。生产生成 index.html、lobby.html、game.html、result.html，由Fastify同源托管。
 
-```bash
-pnpm install
-```
+## 操作
 
-开两个终端（端口都可以通过环境变量覆盖，不必改代码）：
+一人建房，另外两人用六位房间码加入。选角色并全部准备后，房主开始。脚按住空格踩踏，身体A/D调整姿态，嘴按空格戳地跳跃。手机直接用屏幕按钮。
 
-```bash
-# 终端 1：后端，默认监听 3001（示例：PORT=8080 pnpm dev:server）
-pnpm dev:server
+## 验证
 
-# 终端 2：前端，默认监听 5173；/api 与 /socket.io 代理到后端
-# 默认代理 http://127.0.0.1:3001，也会自动跟随后端 PORT
-pnpm dev:web
-```
+50项回归测试通过，包括“同样跳跃与平衡配合，全速冲坡会翻车，提前减速则安全通关”的实际物理对照。类型检查0错误0警告。
 
-打开 <http://localhost:5173>，用三个浏览器窗口（或无痕窗口）分别创建 / 加入房间。
+本轮优先实现设计文档中的核心物理联动；当前关卡延长至18000，尚未扩展到文档建议的2–4分钟，也未增加音效或炸弹特殊击飞。
 
-### 生产构建
+房间使用内存存储，需要单进程运行；没有账号、数据库、排行榜和音效。环境变量：PORT默认3001，HOST默认0.0.0.0，MAX_ROOMS默认200；WEB_DIST和ALLOWED_ORIGINS按需设置。
 
-```bash
-pnpm build   # 构建后端 dist + 前端 dist
-pnpm start   # 单进程提供静态页面、API 和 WebSocket
-```
+## 自动部署
 
-`pnpm start` 默认监听 `3001`，部署时直接指定端口即可：
+已合入GitHub Actions与PM2单实例配置，详见[部署说明](部署说明.txt)。本地默认3001；部署工作流默认3210、绑定127.0.0.1。上传至服务器前会运行测试、类型检查和构建。请先配置GitHub Secrets和专用DEPLOY_PATH；本次未实际执行远程部署。
 
-```bash
-PORT=8080 HOST=127.0.0.1 pnpm start
-```
+## 技术栈与后端选型
 
-打开 <http://localhost:8080>。前端产物由 Fastify 直接托管，同源，无 CORS 问题。
+前端使用 SvelteKit 3（adapter-static SSG）、Svelte 5、Vite、TypeScript、SCSS 和 Phaser 3；网络使用 Socket.IO v4；后端使用 Node.js 22+、Fastify 和 Matter.js；共享类型位于 pnpm 工作区的 `src/shared`。房间与会话保存在内存中。
 
-### 环境变量
+产品文档最初采用 Express，当前实现采用 Fastify，选型理由是 TypeScript 支持、内建日志和插件机制。保留 Matter.js 与 Socket.IO，以复用权威物理方案，让三名玩家操作同一个服务端状态。原项目曾评估 Go 与自研物理，但物理重写、调参成本较高，未采用。
 
-**后端 / 生产**
+## 环境变量详表
 
-| 变量 | 默认值 | 说明 |
+### 后端与生产运行
+
+| 变量 | 默认值 | 作用 |
 |---|---|---|
-| `PORT` | `3001` | 后端监听端口；`0` 表示由系统分配空闲端口 |
-| `HOST` | `0.0.0.0` | 后端监听地址；放在 nginx 后面时建议 `127.0.0.1` |
-| `MAX_ROOMS` | `200` | 最大房间数 |
-| `ALLOWED_ORIGINS` | 空 | 逗号分隔的 Socket.IO 允许来源；空表示同源/本地开发 |
-| `WEB_DIST` | `src/frontend/dist` | 静态资源目录，支持绝对路径或相对当前工作目录的路径 |
+| `PORT` | `3001` | 后端监听端口，整数 0–65535；0 表示系统分配空闲端口。 |
+| `HOST` | `0.0.0.0` | 后端监听地址，反向代理后可用 `127.0.0.1`。 |
+| `MAX_ROOMS` | `200` | 最大房间数，必须为不小于 1 的整数。 |
+| `ALLOWED_ORIGINS` | 空 | 逗号分隔的 Socket.IO CORS 来源列表；空时不传入自定义 CORS 配置，通常使用同源部署。此项不能替代身份认证。 |
+| `WEB_DIST` | `src/frontend/dist` | 静态产物目录；默认路径相对后端模块定位，自定义相对路径按当前工作目录解析，也支持绝对路径。 |
 
-**前端开发 / 冒烟测试**
+### 前端开发与冒烟测试
 
-| 变量 | 默认值 | 说明 |
+| 变量 | 默认值 | 作用 |
 |---|---|---|
-| `FRONTEND_PORT` | `5173` | Vite 开发服务器端口 |
-| `FRONTEND_HOST` | 空 | Vite 开发服务器监听地址（空表示 Vite 默认） |
-| `BACKEND_URL` | 空 | 开发代理的完整后端地址，优先级最高 |
-| `BACKEND_PORT` | `PORT` 或 `3001` | 未设 `BACKEND_URL` 时，用该端口拼出代理地址 |
-| `SMOKE_URL` | 空 | 冒烟测试目标地址，未设时按 `BACKEND_URL` / `PORT` 推导 |
+| `FRONTEND_PORT` | `5173` | Vite 开发服务器端口。 |
+| `FRONTEND_HOST` | 未设置 | 使用 Vite 默认监听地址；需要其他设备访问时可显式设置。 |
+| `BACKEND_URL` | 未设置 | 开发代理完整后端地址，优先于端口拼接。 |
+| `BACKEND_PORT` | `PORT` 或 `3001` | 未设置 `BACKEND_URL` 时，代理连接 `http://127.0.0.1:<端口>`。 |
+| `SMOKE_URL` | `http://127.0.0.1:3001` | `scripts/smoke.mjs` 的测试地址；不会自动跟随 `PORT` 或 `BACKEND_URL`，使用其他端口时必须显式设置。 |
 
-前端开发变量也可写在 `src/frontend/.env.local` 中（Vite 自动读取）。
+前端开发变量可写入 `src/frontend/.env.local`，由 Vite 读取；后端环境变量需传给启动进程，后端不自动加载该文件。
 
-## 目录结构
-
-```text
-pelicant-bike/
-  product/                    # 产品文档
-  scripts/smoke.mjs           # 三客户端端到端冒烟测试
-  src/
-    shared/src/
-      types.ts                # 协议 DTO、角色、地图类型、常量
-      events.ts               # Socket.IO 事件与 ACK 类型
-    backend/
-      maps/mountain-01.json   # 赛道数据
-      src/
-        index.ts              # Fastify + Socket.IO + 静态资源
-        config.ts
-        game/
-          config.ts           # 物理调参集中地
-          maps.ts
-          simulation.ts       # Matter.js 权威模拟
-        rooms/
-          manager.ts          # 房间/会话/重连 token
-          room.ts             # 房间状态机、60 Hz tick、快照
-          errors.ts
-        network/
-          handlers.ts         # Socket.IO 事件与参数校验
-    frontend/
-      src/
-        routes/               # Home / Lobby / Game / Result（SvelteKit SSG）
-        lib/
-          components/         # Hud / Controls / RoleGlyph / SceneBackdrop / ui
-          game/GameScene.ts   # Phaser 渲染与快照插值
-          motion/actions.ts   # reveal / press 动效 action
-          net/socket.ts       # Socket.IO 客户端 + ACK Promise
-          state/game.ts       # Svelte store 与所有游戏操作
-        styles/global.scss
-      static/                 # favicon 等静态资源
-      dist/                   # 预渲染产物（Fastify 托管）
-```
+以上为应用的 10 个配置变量。PM2 配置默认端口为 `3210`；GitHub Actions 部署还需要 Secrets，详见 [部署说明](部署说明.txt)，不要将 Secrets 写入仓库。
 
 ## 网络与同步
 
-- 服务端固定 60 Hz 推进 Matter.js；每 3 tick（20 Hz）广播 `game:state`。
-- 客户端只发操作意图，不模拟权威物理；Phaser 按快照做约 55 ms 的插值。
-- 按键按下/松开立即发送，按住时每 100 ms 补发状态，避免服务端 600 ms 失活清理。
-- 服务端按角色过滤输入：`pedal` 只接受脚，`lean*` 只接受身体，`jump` 只接受嘴。
-- 跳跃只处理按下边沿，必须接地且冷却结束；持续按住不会连跳。
-- 每局使用新的 `matchId`，重开时清空旧快照与输入。
+- 服务端按固定 `1/60` 秒步长推进 Matter.js，即目标 60 Hz；每 3 个物理 tick 广播一次快照，目标 20 Hz。计时器负责唤醒，实际物理步长由累积时间控制。
+- 客户端发送操作意图，权威位置、碰撞、跳跃和翻车由服务端决定。Phaser 在前后两帧快照间按约 55 ms 插值，减少画面跳动；插值不等于客户端预测。
+- 按键按下和松开立即发送；按住时每 100 ms 补发输入。服务端在输入失活 600 ms 后清理状态。
+- 服务端按角色校验：脚控制 `pedal`，身体控制 `leanLeft` / `leanRight`，嘴控制 `jump`。
+- 跳跃仅接受新的按下边沿，还需满足支撑、接地与冷却条件；持续按住、重发数据包或腾空不能触发连续跳跃。
+- 每局采用新的 `matchId`；重开时清空输入与旧快照。断线后清理玩家输入，重连时恢复当前房间，并补发对应倒计时、游戏快照或结算。
+- 断线保留 15 秒重连宽限；比赛与追赶者继续运行。
 
-### Socket.IO 事件
+### Socket.IO 事件与参数
 
-| 方向 | 事件 | 说明 |
+类型以 `src/shared/src/events.ts` 和 `types.ts` 为准。13 个核心游戏事件之外，还声明了一个服务端 `error` 事件，共 14 个类型声明。
+
+| 方向 | 事件 | 参数与返回 |
 |---|---|---|
-| C→S | `room:create` | `{ nickname }` → `SessionInfo` |
-| C→S | `room:join` | `{ code, nickname }` |
-| C→S | `room:leave` | 离开房间 |
-| C→S | `session:resume` | `{ token }` 断线重连 |
-| C→S | `player:role` | `{ role }` |
-| C→S | `player:ready` | `{ ready }` |
-| C→S | `game:start` | 房主开始 |
-| C→S | `game:input` | `{ seq, action, pressed }` |
-| C→S | `game:rematch` | 结算后回大厅 |
-| S→C | `room:update` | 房间公开状态 |
-| S→C | `game:countdown` | `{ matchId, startAt }` |
-| S→C | `game:state` | `GameSnapshot` |
-| S→C | `game:finish` | `FinishResult` |
+| 客户端 → 服务端 | `room:create` | `{ nickname: string }`，ACK 返回 `SessionInfo`。 |
+| 客户端 → 服务端 | `room:join` | `{ code: string, nickname: string }`，ACK 返回 `SessionInfo`。 |
+| 客户端 → 服务端 | `room:leave` | 无业务参数，ACK 返回 `{ ok: true }`。 |
+| 客户端 → 服务端 | `session:resume` | `{ token: string }`，ACK 返回 `SessionInfo`。 |
+| 客户端 → 服务端 | `player:role` | `{ role: 'feet' \| 'body' \| 'beak' }`，ACK 返回 `null`。 |
+| 客户端 → 服务端 | `player:ready` | `{ ready: boolean }`，ACK 返回 `null`。 |
+| 客户端 → 服务端 | `game:start` | 无业务参数，ACK 返回 `null`，由房主发起。 |
+| 客户端 → 服务端 | `game:input` | `{ seq: number, action: 'pedal' \| 'leanLeft' \| 'leanRight' \| 'jump', pressed: boolean }`；无 ACK。 |
+| 客户端 → 服务端 | `game:rematch` | 无业务参数，ACK 返回 `null`，结算后回到大厅。 |
+| 服务端 → 客户端 | `room:update` | `RoomView`：`code`、`phase`、`hostId`、`players`。 |
+| 服务端 → 客户端 | `game:countdown` | `{ matchId: string, startAt: number }`。 |
+| 服务端 → 客户端 | `game:state` | `GameSnapshot`：局号、tick、服务端时间、车体、队友活动、追赶位置、进度、翻车数、耗时与阶段。 |
+| 服务端 → 客户端 | `game:finish` | `FinishResult`：`matchId`、`result`（`win` / `lose` / `abort`）、原因、耗时、进度与翻车数。 |
+| 服务端 → 客户端 | `error` | `ErrorMessage`：`{ code: string, message: string }`，额外错误通道类型。 |
 
-ACK 统一为 `{ ok: true, data }` 或 `{ ok: false, code, message }`。
+ACK 为 `{ ok: true, data: T }` 或 `{ ok: false, code: string, message: string }`，作为事件最后一个参数的回调传入。`SessionInfo` 包含 `room`、重连用 `token`、`playerId`。
+
+`GameSnapshot.bike` 还包含接地、起跳效率、速度、跳跃状态/冷却/次数、坡度、下坡风险、翻车原因与陷阱受击状态，不能用原版精简快照类型替换。完整嵌套字段请参见共享类型文件。
 
 ## 赛道格式
 
-地图在 `src/backend/maps/*.json`，由后端通过 `/api/maps/:id` 下发给前端，前后端共用同一份数据。
+地图位于 `src/backend/maps/*.json`，通过 `/api/maps/:id` 提供给前端；前后端使用同一份数据。
 
-- `terrain` 是若干独立线段；相邻线段之间没有连接就是沟壑。
-- `obstacles` 目前只有 `rock` / `bomb`，作为静态刚体处理。
-- `checkpoints` 用于翻车后重置；雪崩不会暂停。
-- 当前灰盒把“脚”实现为接地时的速度控制器（`accel` / `maxSpeed`），轮子同步角速度做视觉滚动；身体和跳跃仍由 Matter.js 刚体与冲量处理。
+- `terrain` 由 `from` / `to` 线段组成，线段之间的空隙是断崖。
+- `obstacles` 支持 `rock`、`bomb`、`reef`、`driftwood`、`tide`、`root`、`log`、`thorns`，包含位置与宽高；周期陷阱还可配置 `cycleMs`、`activeMs`、`warningMs`、`offsetMs`。
+- `checkpoints` 用于翻车重置，追赶者不会因重置而回退或暂停。
+- 当前赛道长 18000，包含 6 处断崖、20 处地域障碍/陷阱和 4 组急降坡。踩踏是接地时的速度控制，跳跃与空中旋转通过刚体冲量和姿态控制联动。
 
-物理参数集中在 `src/backend/src/game/config.ts`，可直接改完重启后端试手感。
+物理参数集中在 `src/backend/src/game/config.ts`；修改后需重启后端。
 
-## 测试
+## 已知限制与后续工作
 
-```bash
-pnpm typecheck
-pnpm build
-pnpm smoke   # 需要先启动服务端
-```
+1. 物理手感仍需多人试玩调参；接地踩踏采用街机式速度控制，并非完整轮胎摩擦模拟。
+2. 翻车后即时回到检查点，已有风险与原因提示，尚未实现设计文档中的 1 秒重置延迟和完整镜头反馈。
+3. 断线不会暂停比赛和追赶者，仅提供 15 秒重连宽限。
+4. 炸弹没有爆炸击飞机制，仍按静态障碍处理。
+5. 已有角色绘制、背景循环和追赶者动画；尚无音效，不能再把当前版本描述为完全没有美术资源。
+6. 手机触控按钮已实现，安全区、横屏适配和长按行为仍需更多真机验证。
+7. 没有账号、数据库与排行榜；房间保存在内存，进程重启会清空，只能单实例运行。
+8. 协议类型仍由共享包手写维护，尚未采用单一 schema 生成和跨版本协议协商。
 
-`pnpm smoke` 会模拟三个客户端完成建房、选角、准备、开始，并自动踩踏/过沟，期望拿到 `win`。
+关卡时长尚未达到设计文档建议的 2–4 分钟。`product/Pelicant-Ride.md` 包含设计目标，不能将其中全部内容视为已实现功能。
 
-## 已知限制 / 下一步
+## nginx 与 WebSocket 转发
 
-- **物理手感需要多轮试玩调参**：目前的自动回正、跳跃高度、沟壑宽度都是为了灰盒可通关；脚的速度控制是街机近似，不是真实轮胎摩擦。
-- 翻车重置目前是即时回到检查点，还没有 1 秒延迟与镜头反馈。
-- 断线时没有暂停雪崩，只是保留 15 秒重连宽限。
-- 炸弹仍是静态障碍，没有爆炸击飞。
-- 没有美术/音效资源；鹈鹕和自行车是 Phaser Graphics 几何占位。
-- 移动端按钮可用，但安全区、横屏提示、长按菜单屏蔽还需要实测。
-- 没有账号、数据库、排行榜；房间在内存中，进程重启即清空。
-- 类型目前是手写共享包，后续可考虑从单一 schema 生成。
-
-## 部署提示
-
-单进程即可：Fastify 同时提供静态资源、API 和 Socket.IO，适合 systemd 或一台小 VPS。若前置 nginx/Caddy，请确保代理 WebSocket：
+Fastify 单进程提供静态页面、API 与 Socket.IO。以下配置放入 nginx 的 `server` 块；示例端口为直接运行默认的 `3001`，如果使用默认 PM2 配置，请将两处端口改为 `3210`。HTTPS 证书与域名配置按实际部署补充。
 
 ```nginx
+location / {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_set_header Host $host;
+}
+
 location /socket.io/ {
     proxy_pass http://127.0.0.1:3001;
     proxy_http_version 1.1;
@@ -214,4 +182,4 @@ location /socket.io/ {
 }
 ```
 
-房间状态在内存中，因此只能单实例运行，不要开多进程 cluster。
+不要用 PM2 cluster 或多实例直接共享同一组内存房间。自动部署、健康检查和 Secrets 配置详见 [部署说明](部署说明.txt)。
