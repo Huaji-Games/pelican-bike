@@ -65,7 +65,7 @@ export interface BikeSnapshot {
   jumpCount: number;
   slope: number;
   descentRisk: 'safe' | 'caution' | 'danger';
-  lastCrashReason: 'hard_landing' | 'overspeed_descent' | 'head_impact' | 'overturn' | 'fall' | null;
+  lastCrashReason: 'head_impact' | 'overturn' | 'fall' | null;
   hazardHits: number;
   hazardImpact: 'tide' | 'thorns' | null;
 }

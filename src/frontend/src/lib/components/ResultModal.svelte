@@ -30,7 +30,7 @@
 
   const REASON: Record<string, string> = {
     finish: '抵达终点',
-    chase: '被雪崩追上了',
+    chase: '被追赶者追上了',
     player_left: '队友离开了',
   };
 

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { get } from 'svelte/store';
   import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';
   import Hud from '#lib/components/Hud.svelte';
   import ResultModal from '#lib/components/ResultModal.svelte';
-  import { createMatchStats, pickHighlight, resetMatchStats } from '#lib/game/highlights.ts';
+  import { createMatchStats, pickHighlight, resetMatchStats, recordMatchStats } from '#lib/game/highlights.ts';
   import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
   import { finish, leaveRoom, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
@@ -18,9 +18,8 @@
   let game: import('phaser').Game | null = null;
 
   // Flavour numbers for the result card, derived from the snapshot stream.
-  const stats = createMatchStats();
+  const stats = $state(createMatchStats());
   let seenMatch = '';
-  let prevBeak = false;
 
   $effect(() => {
     const snap = $snapshot;
@@ -29,18 +28,9 @@
     if (snap.matchId !== seenMatch) {
       seenMatch = snap.matchId;
       resetMatchStats(stats);
-      prevBeak = false;
     }
-    if (snap.phase !== 'playing') return;
-
-    stats.maxSpeedKmh = Math.max(stats.maxSpeedKmh, snap.bike.speed * 0.09);
-    const gap = snap.bike.x - snap.chaseX;
-    if (gap < stats.minChaseGap) stats.minChaseGap = gap;
-    if (snap.crashCount > stats.crashes) stats.crashes = snap.crashCount;
-
-    const beak = snap.activity?.beak ?? false;
-    if (beak && !prevBeak) stats.jumps += 1;
-    prevBeak = beak;
+    if (snap.phase !== 'playing' && snap.phase !== 'finished') return;
+    untrack(() => recordMatchStats(stats, snap));
   });
 
   const highlight = $derived($finish ? pickHighlight(stats, $finish) : null);
