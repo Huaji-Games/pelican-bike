@@ -169,6 +169,11 @@ jobs:
           if ! command -v pm2 >/dev/null 2>&1; then
             npm install -g pm2
           fi
+          # `pm2 startOrReload` keeps the old script path when an app already
+          # exists, so a moved entrypoint (tui/ -> src/tui/) would keep
+          # crash-looping. Recreate just the TUI app; the web app keeps its
+          # script path and can simply reload.
+          pm2 delete pelicant-tui >/dev/null 2>&1 || true
           # Never print pm2's process table to the public Actions log: it lists
           # every app running under this user. Keep deployment output quiet.
           PORT="${APP_PORT}" HOST="${APP_HOST}" WEB_DIST="${DEPLOY_PATH}/src/frontend/dist" \
