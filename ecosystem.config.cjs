@@ -33,7 +33,7 @@ module.exports = {
       // process so a TUI crash can never take the multiplayer server down.
       name: 'pelicant-tui',
       cwd: root,
-      script: 'tui/dist/index.js',
+      script: 'src/tui/dist/index.js',
       interpreter: 'node',
       exec_mode: 'fork',
       instances: 1,

@@ -2,7 +2,7 @@ packages:
   - src/shared
   - src/backend
   - src/frontend
-  - tui
+  - src/tui
 
 allowBuilds:
   '@parcel/watcher': true
