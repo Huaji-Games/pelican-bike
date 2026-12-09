@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ROLE_META, type InputAction, type Role } from '@pelicant/shared';
+  import { resolveRoleKey } from '../input/keyboard';
 
   let {
     role,
@@ -49,41 +50,19 @@
 
   $effect(() => {
     const available = !disabled;
-    const map: Record<string, InputAction> = {};
-    // Fallback keyed by `event.key`: some layouts / IME states / browser setups
-    // do not report `event.code` as KeyA/KeyD even though the key works.
-    const byKey: Record<string, InputAction> = {};
-    if (role === 'feet') {
-      map['Space'] = 'pedal';
-      byKey[' '] = 'pedal';
-    }
-    if (role === 'beak') {
-      map['Space'] = 'jump';
-      byKey[' '] = 'jump';
-    }
-    if (role === 'body') {
-      map['KeyA'] = 'leanLeft';
-      map['KeyD'] = 'leanRight';
-      map['ArrowLeft'] = 'leanLeft';
-      map['ArrowRight'] = 'leanRight';
-      byKey['a'] = 'leanLeft';
-      byKey['d'] = 'leanRight';
-      byKey['arrowleft'] = 'leanLeft';
-      byKey['arrowright'] = 'leanRight';
-    }
-
-    const resolve = (event: KeyboardEvent): InputAction | undefined =>
-      map[event.code] ?? byKey[event.key.toLowerCase()];
+    const activeRole = role;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = resolve(event);
+      if (!available) return;
+      const action = resolveRoleKey(activeRole, event.code, event.key);
       if (!action) return;
       event.preventDefault();
       if (event.repeat || !available) return;
       press(action);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      const action = resolve(event);
+      if (!available) return;
+      const action = resolveRoleKey(activeRole, event.code, event.key);
       if (!action) return;
       event.preventDefault();
       release(action);

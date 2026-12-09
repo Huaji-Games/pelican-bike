@@ -5,12 +5,13 @@ export interface PhysicsConfig {
   chassisHeight: number;
   wheelOffsetY: number;
   accel: number;
+  driveResponseAccel: number;
+  groundLeanAccel: number;
   maxAngularSpeed: number;
   jumpLever: number;
   maxSpeed: number;
   downhillAccel: number;
   downhillMaxSpeed: number;
-  descentSafeSpeed: number;
   jumpVelocity: number;
   jumpCooldownMs: number;
   beakReach: number;
@@ -29,12 +30,13 @@ export const PHYSICS: PhysicsConfig = {
   chassisHeight: 16,
   wheelOffsetY: 14,
   accel: 260,
+  driveResponseAccel: 720,
+  groundLeanAccel: 18,
   maxAngularSpeed: 2.8,
   jumpLever: 14,
   maxSpeed: 420,
   downhillAccel: 220,
   downhillMaxSpeed: 560,
-  descentSafeSpeed: 320,
   jumpVelocity: 8,
   jumpCooldownMs: 350,
   beakReach: 70,

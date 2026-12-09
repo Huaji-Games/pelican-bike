@@ -39,9 +39,7 @@ export class Simulation {
   private readonly config: PhysicsConfig;
 
   private elapsed = 0;
-  private airborneMs = 0;
-  private descentLoadMs = 0;
-  private lastCrashReason: 'hard_landing' | 'overspeed_descent' | 'head_impact' | 'overturn' | 'fall' | null = null;
+  private lastCrashReason: 'head_impact' | 'overturn' | 'fall' | null = null;
   private chaseX: number;
   private furthestProgress = 0;
   private crashCount = 0;
@@ -109,20 +107,6 @@ export class Simulation {
 
     const grounded = this.isGrounded();
     const angle = normalizeAngle(this.chassis.angle);
-    const slope = this.supportAngle();
-    const incoming = this.assemblyVelocity();
-    if (!grounded) this.airborneMs += ms;
-    else if (this.airborneMs > 0) {
-      if(this.airborneMs >= 100 && this.resetGuardMs === 0){
-        const impact = Math.max(0,incoming.y*Math.cos(slope)-incoming.x*Math.sin(slope))*60;
-        const error = Math.abs(normalizeAngle(angle-slope));
-        if(impact > 700 || (impact > 330 && error > .48) || (impact > 530 && Math.abs(incoming.x)*60 > this.config.descentSafeSpeed) || (slope>.28 && impact>240 && Math.abs(incoming.x)*60>this.config.descentSafeSpeed)) this.crash('hard_landing');
-      }
-      this.airborneMs = 0;
-    }
-    const downhillRisk = grounded && slope > .28 && Math.abs(incoming.x)*60 > this.config.descentSafeSpeed;
-    this.descentLoadMs = downhillRisk ? this.descentLoadMs + ms*clamp((Math.abs(incoming.x)*60-this.config.descentSafeSpeed)/90,0,2.5) : Math.max(0,this.descentLoadMs-ms*2);
-    if(this.resetGuardMs===0 && this.descentLoadMs>650) this.crash('overspeed_descent');
 
     if (this.jumpLocked) {
       if (!grounded) this.leftGroundSinceJump = true;
@@ -133,7 +117,9 @@ export class Simulation {
       this.applyDrive(input.pedal, dt);
       // Apply a bounded torque, never a horizontal midair velocity correction.
       const inertia = this.assemblyInertia();
-      const angularAccel = this.bodyLean * (grounded ? 7 : 12) + (downhillRisk ? 7 * clamp((Math.abs(incoming.x)*60-this.config.descentSafeSpeed)/150,0,2) : 0);
+      // Forward speed adds no artificial pitch or reset penalty. Only player
+      // controls and the rigid-body contacts determine the bike's posture.
+      const angularAccel = this.bodyLean * (grounded ? this.config.groundLeanAccel : 12);
       const recovery = grounded ? -normalizeAngle(angle - this.supportAngle()) * 3 : 0;
       this.chassis.torque += inertia * (angularAccel + recovery - this.chassis.angularVelocity * 60 * (grounded ? 2.5 : 1.1)) / 1e6;
       if (input.jump && this.jumpStatus() === 'ready') this.tryBeakJump(dt);
@@ -209,7 +195,7 @@ export class Simulation {
         jumpCooldownMs: Math.ceil(this.jumpCooldownMs),
         jumpCount: this.jumpCount,
         slope: this.supportAngle(),
-        descentRisk: this.descentLoadMs>160 ? 'danger' : this.supportAngle()>.28 ? 'caution' : 'safe',
+        descentRisk: this.supportAngle() > .28 ? 'caution' : 'safe',
         lastCrashReason: this.lastCrashReason,
         hazardHits: this.hazardHits,
         hazardImpact: this.elapsed*1000 < this.hazardUntil ? this.hazardImpact : null,
@@ -344,8 +330,20 @@ export class Simulation {
       this.driveSpeed=clamp(this.driveSpeed+((pedal?this.config.accel:-260)+gravity)*dt,0,cap);
     }else if(!pedal) this.driveSpeed=Math.max(0,this.driveSpeed-260*dt);
     if (!grounded) return;
-    Body.setVelocity(this.chassis, {x:this.driveSpeed / 60,y:this.chassis.velocity.y});
-    const omega=this.driveSpeed / 60 / this.config.wheelRadius;
+    // Bounded feedback preserves a collision impulse instead of replacing the
+    // chassis velocity with the requested cruising speed in one physics step.
+    const velocity = this.assemblyVelocity();
+    const tangent = { x: Math.cos(slope), y: Math.sin(slope) };
+    const current = velocity.x * tangent.x + velocity.y * tangent.y;
+    const limit = this.config.driveResponseAccel * dt / 60;
+    const change = clamp((this.driveSpeed / 60 - current) * (1 - Math.exp(-dt * 14)), -limit, limit);
+    for (const body of [this.chassis, this.rear, this.front]) {
+      Body.setVelocity(body, {
+        x: body.velocity.x + change * tangent.x,
+        y: body.velocity.y + change * tangent.y,
+      });
+    }
+    const omega=(current + change) / this.config.wheelRadius;
     Body.setAngularVelocity(this.rear,omega);
     Body.setAngularVelocity(this.front,omega);
   }
@@ -407,8 +405,6 @@ export class Simulation {
 
   private crash(reason: NonNullable<Simulation['lastCrashReason']> = 'overturn'): void {
     this.lastCrashReason = reason;
-    this.airborneMs = 0;
-    this.descentLoadMs = 0;
     this.crashCount += 1;
     this.tippedForMs = 0;
     this.resetGuardMs = 900;

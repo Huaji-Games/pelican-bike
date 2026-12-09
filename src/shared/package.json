@@ -1,6 +1,6 @@
 {
   "name": "@pelicant/shared",
-  "version": "0.1.10",
+  "version": "0.1.15",
   "private": true,
   "type": "module",
   "exports": {

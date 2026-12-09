@@ -164,7 +164,7 @@
           <div class="status-pill">{bike.hazardImpact==='tide'?'海浪冲击 · 车速下降，保持平衡':'荆棘缠轮 · 车速下降，下次起跳越过'}</div>
         {/if}
         {#if bike?.descentRisk !== 'safe' && bike?.descentRisk}
-          <div class="status-pill" style="border-color: #d88435; color: #8d321d">{bike.descentRisk==='danger'?'高速下扎！立即松开踩踏':'陡坡 · 松开踩踏减速，落地对齐坡面'}</div>
+          <div class="status-pill" style="border-color: #d88435; color: #8d321d">下坡 · 保持车身姿态，注意前方断崖</div>
         {/if}
         {#if bike?.jumpStatus === 'resetting' && bike.lastCrashReason}
           <div class="status-pill" style="color: #a13624">{crashLabels[bike.lastCrashReason]}</div>
