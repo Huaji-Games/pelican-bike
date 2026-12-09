@@ -50,37 +50,54 @@
   $effect(() => {
     const available = !disabled;
     const map: Record<string, InputAction> = {};
-    if (role === 'feet') map['Space'] = 'pedal';
-    if (role === 'beak') map['Space'] = 'jump';
+    // Fallback keyed by `event.key`: some layouts / IME states / browser setups
+    // do not report `event.code` as KeyA/KeyD even though the key works.
+    const byKey: Record<string, InputAction> = {};
+    if (role === 'feet') {
+      map['Space'] = 'pedal';
+      byKey[' '] = 'pedal';
+    }
+    if (role === 'beak') {
+      map['Space'] = 'jump';
+      byKey[' '] = 'jump';
+    }
     if (role === 'body') {
       map['KeyA'] = 'leanLeft';
       map['KeyD'] = 'leanRight';
       map['ArrowLeft'] = 'leanLeft';
       map['ArrowRight'] = 'leanRight';
+      byKey['a'] = 'leanLeft';
+      byKey['d'] = 'leanRight';
+      byKey['arrowleft'] = 'leanLeft';
+      byKey['arrowright'] = 'leanRight';
     }
 
+    const resolve = (event: KeyboardEvent): InputAction | undefined =>
+      map[event.code] ?? byKey[event.key.toLowerCase()];
+
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = map[event.code];
+      const action = resolve(event);
       if (!action) return;
       event.preventDefault();
       if (event.repeat || !available) return;
       press(action);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      const action = map[event.code];
+      const action = resolve(event);
       if (!action) return;
       event.preventDefault();
       release(action);
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+    // Capture phase: nothing else on the page can swallow the key first.
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('blur', releaseAll);
     document.addEventListener('visibilitychange', releaseAll);
 
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', releaseAll);
       releaseAll();
