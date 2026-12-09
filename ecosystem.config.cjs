@@ -28,5 +28,22 @@ module.exports = {
         WEB_DIST: process.env.WEB_DIST || path.join(root, 'src/frontend/dist'),
       },
     },
+    {
+      // Single-player telnet game served on its own port. Kept as a separate
+      // process so a TUI crash can never take the multiplayer server down.
+      name: 'pelicant-tui',
+      cwd: root,
+      script: 'tui/dist/index.js',
+      interpreter: 'node',
+      exec_mode: 'fork',
+      instances: 1,
+      autorestart: true,
+      max_memory_restart: '256M',
+      env: {
+        NODE_ENV: 'production',
+        TUI_HOST: process.env.TUI_HOST || '0.0.0.0',
+        TUI_PORT: process.env.TUI_PORT || '2333',
+      },
+    },
   ],
 };
