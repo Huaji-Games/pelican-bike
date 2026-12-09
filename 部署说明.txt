@@ -1,0 +1,10 @@
+v0.1.10 部署配置
+
+GitHub仓库 Secrets：DEPLOY_HOST、DEPLOY_USER、SSH_PRIVATE_KEY。建议配置SSH_KNOWN_HOSTS；SSH_PORT可选，默认22。
+GitHub仓库 Variables：DEPLOY_PATH必填，游戏专用绝对目录，如/var/www/pelican-bike；仅使用字母数字、_、.、/、-。DEPLOY_PORT默认3210；DEPLOY_HOST_BIND默认127.0.0.1。
+推送main或手动触发Deploy，会检查配置、安装依赖、测试及类型检查、构建，再上传并重载PM2单实例，最后检查/api/health。rsync --delete会同步删除目标目录中本项目已移除的文件，请使用本游戏专用目录。
+服务器需Node.js22+、SSH、rsync；脚本尝试解析pnpm和PM2。反向代理应转发HTTP及Socket.IO。
+
+本地pnpm install / pnpm build / pnpm start，默认3001；PM2默认3210，PORT可覆盖。开发代理支持BACKEND_URL或BACKEND_PORT/PORT、FRONTEND_PORT（默认5173）。Vite在src/frontend读取.env；后端通过shell/进程管理器传入环境变量，不自动读取根目录.env。
+本次未上传GitHub、未连接生产服务器。
+健康检查使用127.0.0.1；DEPLOY_HOST_BIND请保持127.0.0.1，或使用0.0.0.0，不要仅绑定其他指定网卡地址。
