@@ -13,7 +13,6 @@ import { balanceInput, jumpTargets, shouldPedal } from './course-driver.mjs';
 
 const ALL_ROLES = ['feet', 'body', 'beak'];
 const ROLE_LABEL = { feet: '脚', body: '身体', beak: '嘴' };
-const MAP_ID = 'mountain-01';
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help) {
@@ -64,7 +63,7 @@ let closing = false;
 
 try {
   log(`backend ${url}`);
-  const map = await fetchJson(`${url}/api/maps/${MAP_ID}`);
+  const map = await fetchJson(`${url}/api/maps/${await defaultMapId(url)}`);
   const targets = jumpTargets(map);
 
   for (const role of botRoles) {
@@ -286,6 +285,17 @@ function ack(socket, event, payload) {
     if (payload === undefined) socket.emit(event, done);
     else socket.emit(event, payload, done);
   });
+}
+
+/**
+ * Ask the server which courses it has instead of hard-coding one. The bots only
+ * need a map to plan jumps on, and the default course id has changed before.
+ */
+async function defaultMapId(target) {
+  const list = await fetchJson(`${target}/api/maps`);
+  const ids = Array.isArray(list?.maps) ? list.maps : [];
+  if (!ids.length) throw new Error('服务端没有可用的赛道');
+  return ids[0];
 }
 
 async function fetchJson(target) {

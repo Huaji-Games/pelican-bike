@@ -3,6 +3,7 @@ import { derived, writable } from 'svelte/store';
 import type {
   Countdown,
   FinishResult,
+  GameMap,
   GameSnapshot,
   Role,
   RoomView,
@@ -21,6 +22,8 @@ export const snapshot = writable<GameSnapshot | null>(null);
 export const finish = writable<FinishResult | null>(null);
 export const countdown = writable<Countdown | null>(null);
 export const error = writable<string | null>(null);
+/** The course being played; carries the single backdrop theme for the run. */
+export const courseMap = writable<GameMap | null>(null);
 
 export const me = derived(
   [room, playerId],

@@ -1,12 +1,22 @@
 // Reproducible coordinated input used by integration tests, not player assistance.
 export function jumpTargets(map){
   const gaps=map.terrain.slice(1).flatMap((s,i)=>s.from.x>map.terrain[i].to.x?[map.terrain[i].to.x-110]:[]);
-  return [...gaps,...map.obstacles.map(o=>o.x-(o.type==='thorns'?130:o.height>=58?175:155))].sort((a,b)=>a-b);
+  // Aim early enough that the jump window is wide: at 400px/s the bike covers
+  // ~7px per frame, so a 45px window is only about six frames and a single
+  // missed frame left the bike driving into the obstacle and stalling against it.
+  const obstacleLead = (o) => o.width + 190 + (o.type === 'thorns' ? 40 : 0);
+  return [...gaps,...map.obstacles.map(o=>o.x-obstacleLead(o))].sort((a,b)=>a-b);
 }
 
 export function shouldPedal(map,bike){
-  const nearDescent=map.terrain.some(seg=>(seg.to.y-seg.from.y)/(seg.to.x-seg.from.x)>.28&&bike.x>seg.from.x-260&&bike.x<seg.to.x+80);
-  return !nearDescent || bike.speed<275;
+  // Only ease off into a genuine descent (positive slope). The old test used
+  // `> .28` on the raw slope, which also matched nothing on a climb, but the
+  // window was so wide that a slow bike on a steep uphill stopped pedalling and
+  // stalled; keep the pedal down unless the bike is already fast downhill.
+  const slopeAt = map.terrain.find((seg) => bike.x >= seg.from.x && bike.x <= seg.to.x);
+  const slope = slopeAt ? (slopeAt.to.y - slopeAt.from.y) / (slopeAt.to.x - slopeAt.from.x) : 0;
+  if (slope > .2) return bike.speed < 320; // fast descent: coast, slow descent: keep driving
+  return true; // flat or climbing: always pedal
 }
 // Body lean is the pelican's centre of gravity and it holds where it is left,
 // so the driver steers it like a posture: work out the posture that would put

@@ -52,7 +52,11 @@ try {
   await ack(feet, 'game:start');
   log('match started');
 
-  const map=await (await fetch(URL+'/api/maps/mountain-01')).json();
+  // Ask the server for its default course instead of hard-coding an id, so the
+  // smoke test keeps working when the course list changes.
+  const list=await (await fetch(URL+'/api/maps')).json();
+  const mapId=Array.isArray(list?.maps)&&list.maps[0]?list.maps[0]:'coast-01';
+  const map=await (await fetch(URL+'/api/maps/'+mapId)).json();
   const targets=jumpTargets(map);
   let latest = null;
   let finish = null;

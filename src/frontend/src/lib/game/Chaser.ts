@@ -13,8 +13,11 @@ export class Chaser {
     this.wave = scene.add.sprite(0, 0, 'tsunami', 0).setDepth(5).setOrigin(1, 1).setDisplaySize(390, 390);
     this.wolf = scene.add.sprite(0, 0, 'wolf-run', 0).setDepth(6).setOrigin(1, 1).setDisplaySize(240, 180);
   }
-  update(x: number, time: number, forest: number): void {
+  update(x: number, time: number): void {
     const y = this.groundAt(x);
+    // A course has one theme, so the pursuer is fixed: a tsunami on the coast,
+    // a wolf in the woods. No more cross-fading between the two at the midpoint.
+    const forest = this.map.biome === 'forest' ? 1 : 0;
     this.wave.setPosition(x, y + 10).setFrame(Math.floor(time / 110) % 8).setAlpha(1 - forest);
     this.wolf.setPosition(x, y + 27).setFrame(Math.floor(time / 80) % 8).setAlpha(forest);
     this.water.clear();

@@ -11,7 +11,7 @@ import type {
 import { loadConfig } from './config';
 import { RoomManager } from './rooms/manager';
 import { registerHandlers } from './network/handlers';
-import { availableMaps, loadMap } from './game/maps';
+import { availableMaps, loadMap, mapSummaries } from './game/maps';
 
 const config = loadConfig();
 const app = Fastify({ logger: true, trustProxy: true });
@@ -23,7 +23,7 @@ app.get('/api/health', async () => ({
   now: Date.now(),
 }));
 
-app.get('/api/maps', async () => ({ maps: availableMaps() }));
+app.get('/api/maps', async () => ({ maps: availableMaps(), courses: mapSummaries() }));
 
 app.get<{ Params: { id: string } }>('/api/maps/:id', async (request, reply) => {
   const map = loadMap(request.params.id);

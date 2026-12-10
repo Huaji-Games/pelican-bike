@@ -3,7 +3,6 @@ import type { BikeSnapshot, GameMap, GameSnapshot } from '@pelicant/shared';
 import { getSocket } from '../net/socket';
 import { Scenery } from './Scenery';
 import { Chaser } from './Chaser';
-import { forestBlend } from './biome';
 import {RegionalObstacles} from './RegionalObstacles';
 
 const C = {
@@ -107,7 +106,7 @@ export class GameScene extends Phaser.Scene {
   create(): void {
     this.map = this.registry.get('map') as GameMap;
     this.cameras.main.setBackgroundColor('#8fd8ed');
-    this.scenery = new Scenery(this);
+    this.scenery = new Scenery(this, this.map.biome);
     this.drawWorld();
     this.obstacles=new RegionalObstacles(this,this.map);
 
@@ -147,33 +146,24 @@ export class GameScene extends Phaser.Scene {
     cam.scrollX += (Phaser.Math.Clamp(targetX, 0, maxX) - cam.scrollX) * 0.12;
     cam.scrollY += (Phaser.Math.Clamp(targetY, -360, 760) - cam.scrollY) * 0.08;
     this.scenery.update((pose.x - this.map.spawn.x) / (this.map.finishX - this.map.spawn.x), cam.scrollX, delta);
-    this.chaser.update(chaseX, time, this.scenery.forestMix);
+    this.chaser.update(chaseX, time);
   }
 
   private drawWorld(): void {
     const g = this.add.graphics().setDepth(0);
 
-    // Small strips blend the road palette without a seam at segment borders.
-    const sand = Phaser.Display.Color.IntegerToColor(0xc9a869);
-    const soil = Phaser.Display.Color.IntegerToColor(0x36583a);
-    const sandEdge = Phaser.Display.Color.IntegerToColor(0xffe7a3);
-    const grassEdge = Phaser.Display.Color.IntegerToColor(0xa9c574);
+    // One palette per course. The road used to blend sand into soil along the
+    // track, which matched the old halfway backdrop swap; a single-theme course
+    // keeps one ground colour from start to finish.
+    const beach = this.map.biome === 'beach';
+    const road = beach ? 0xc9a869 : 0x36583a;
+    const edge = beach ? 0xffe7a3 : 0xa9c574;
     for (const seg of this.map.terrain) {
-      const strips = Math.max(1, Math.ceil(Math.abs(seg.to.x - seg.from.x) / 50));
-      for (let i = 0; i < strips; i++) {
-        const x1 = Phaser.Math.Linear(seg.from.x, seg.to.x, i / strips);
-        const x2 = Phaser.Math.Linear(seg.from.x, seg.to.x, (i + 1) / strips);
-        const y1 = Phaser.Math.Linear(seg.from.y, seg.to.y, i / strips);
-        const y2 = Phaser.Math.Linear(seg.from.y, seg.to.y, (i + 1) / strips);
-        const mix = forestBlend(((x1 + x2) / 2 - this.map.spawn.x) / (this.map.finishX - this.map.spawn.x));
-        const color = Phaser.Display.Color.Interpolate.ColorWithColor(sand, soil, 1000, mix * 1000);
-        const edge = Phaser.Display.Color.Interpolate.ColorWithColor(sandEdge, grassEdge, 1000, mix * 1000);
-        g.fillStyle(Phaser.Display.Color.GetColor(color.r, color.g, color.b));
-        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2);
-        g.lineTo(x2, 1200); g.lineTo(x1, 1200); g.closePath(); g.fillPath();
-        g.lineStyle(3, Phaser.Display.Color.GetColor(edge.r, edge.g, edge.b), .9);
-        g.lineBetween(x1, y1, x2, y2);
-      }
+      g.fillStyle(road);
+      g.beginPath(); g.moveTo(seg.from.x, seg.from.y); g.lineTo(seg.to.x, seg.to.y);
+      g.lineTo(seg.to.x, 1200); g.lineTo(seg.from.x, 1200); g.closePath(); g.fillPath();
+      g.lineStyle(3, edge, .9);
+      g.lineBetween(seg.from.x, seg.from.y, seg.to.x, seg.to.y);
     }
 
     // Start and finish gates.

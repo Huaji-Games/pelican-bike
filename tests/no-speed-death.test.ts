@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Matter from 'matter-js';
+import { inflateMap } from '../src/shared/src/types';
 import { Simulation } from '../src/backend/src/game/simulation';
 import { PHYSICS } from '../src/backend/src/game/config';
 import { readFileSync } from 'node:fs';
@@ -40,7 +41,7 @@ test('sustained fast downhill riding has no artificial overspeed danger state', 
 });
 
 test('the first real-course hill does not reset a rider just for speed', t => {
-  const map = JSON.parse(readFileSync(new URL('../src/backend/maps/mountain-01.json', import.meta.url), 'utf8'));
+  const map = inflateMap(JSON.parse(readFileSync(new URL('../src/backend/maps/coast-01.json', import.meta.url)) as any));
   const s: any = new Simulation(map);
   t.after(() => s.dispose());
   const targets = jumpTargets(map);

@@ -1,21 +1,28 @@
 import Phaser from 'phaser';
-import { forestBlend } from './biome';
+import type { Biome } from '@pelicant/shared';
 import {SceneryLoop} from './SceneryLoop';
 
-/** Cached scenery with parallax and independent twelve-frame ambient loops. */
+/**
+ * Scenery for one course, with parallax layers and per-frame ambient motion.
+ *
+ * A course is a single place: the backdrop used to cross-fade from beach to
+ * forest around the halfway mark, which made no sense as a course and forced
+ * every map to end in woods. The theme now comes from the map itself and never
+ * changes during a run.
+ */
 export class Scenery {
-  private beach!: Phaser.GameObjects.Container;
-  private forest!: Phaser.GameObjects.Container;
+  private background!: Phaser.GameObjects.Container;
   private movers: { object: Phaser.GameObjects.Graphics; rate: number }[] = [];
   private width = 0;
   private loops:SceneryLoop[]=[];
-  private mix = 0;
   private readonly resize = () => this.draw();
 
   private readonly scene: Phaser.Scene;
+  private readonly biome: Biome;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, biome: Biome = 'beach') {
     this.scene = scene;
+    this.biome = biome;
     this.draw();
     scene.scale.on('resize', this.resize);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -25,11 +32,9 @@ export class Scenery {
     });
   }
 
-  get forestMix(): number { return this.mix; }
+  get biomeKind(): Biome { return this.biome; }
 
-  update(progress: number, cameraX: number, dt: number): void {
-    this.mix += (forestBlend(progress) - this.mix) * (1 - Math.exp(-dt / 220));
-    this.forest.setAlpha(this.mix);
+  update(_progress: number, cameraX: number, dt: number): void {
     for(const loop of this.loops)loop.update(dt);
     for (const layer of this.movers) {
       layer.object.x = -((Math.max(0, cameraX) * layer.rate) % this.width);
@@ -39,14 +44,18 @@ export class Scenery {
   private draw(): void {
     for(const loop of this.loops)loop.destroy();
     this.loops=[];
-    this.beach?.destroy(true);
-    this.forest?.destroy(true);
+    this.background?.destroy(true);
     this.movers = [];
     const w = this.width = Math.max(320, this.scene.scale.width);
     const h = Math.max(240, this.scene.scale.height);
-    this.beach = this.scene.add.container(0, 0).setDepth(-30).setScrollFactor(0);
-    this.forest = this.scene.add.container(0, 0).setDepth(-29).setScrollFactor(0).setAlpha(this.mix);
-    const beach = this.graphic(this.beach);
+    // One container, one theme: a course never changes its backdrop mid-run.
+    this.background = this.scene.add.container(0, 0).setDepth(-30).setScrollFactor(0);
+    if (this.biome === 'beach') this.drawBeach(w, h);
+    else this.drawForest(w, h);
+  }
+
+  private drawBeach(w: number, h: number): void {
+    const beach = this.graphic(this.background);
     this.sky(beach, w, h, 0x59bce9, 0xe4f8f3);
     for (let r = 90; r > 30; r -= 10) {
       beach.fillStyle(0xffedb0, 0.035).fillCircle(w * .77, h * .18, r);
@@ -56,18 +65,20 @@ export class Scenery {
     beach.fillStyle(0x69d6ce).fillRect(0, h * .5, w, h * .5);
     beach.fillStyle(0xd7f5dc).fillEllipse(w * .55, h * .77, w * 1.8, h * .44);
     beach.fillStyle(0xf2d997).fillEllipse(w * .5, h * .91, w * 2, h * .55);
-    this.loops.push(new SceneryLoop(this.scene,this.beach,'beach',w,h));
-    const palms = this.graphic(this.beach);
+    this.loops.push(new SceneryLoop(this.scene, this.background, 'beach', w, h));
+    const palms = this.graphic(this.background);
     for (let tile = -1; tile < 3; tile++) {
       for (let i = 0; i < 4; i++) this.palm(palms, tile * w + w * (i + .3) / 4, h * .85, h * (.3 + (i % 2) * .09));
     }
     this.movers.push({object: palms, rate: .18});
+  }
 
-    const woods = this.graphic(this.forest);
+  private drawForest(w: number, h: number): void {
+    const woods = this.graphic(this.background);
     this.sky(woods, w, h, 0x75ad92, 0xd3e6b1);
     woods.fillStyle(0x88b88b).fillEllipse(w * .5, h, w * 2, h);
     for (const [count, rate, tint, size] of [[18,.08,0x4e8d78,.6],[12,.17,0x276951,.84],[8,.28,0x164735,1]] as const) {
-      const trees = this.graphic(this.forest);
+      const trees = this.graphic(this.background);
       for (let tile = -1; tile < 3; tile++) {
         for (let i = 0; i < count; i++) {
           const x = tile * w + (i + .25) / count * w;
@@ -76,14 +87,14 @@ export class Scenery {
       }
       this.movers.push({object: trees, rate});
     }
-    const light = this.graphic(this.forest);
+    const light = this.graphic(this.background);
     light.fillStyle(0xfff7b8, .085);
     for (let i = 0; i < 4; i++) light.fillTriangle(w * (i * .3 + .08), 0, w * (i * .3 + .1), 0, w * (i * .3 - .12), h);
     light.fillStyle(0x174633, .7).fillRect(0, h * .88, w, h * .12);
     for (let i = 0; i < Math.ceil(w / 55); i++) {
       light.fillStyle(i % 2 ? 0x33794a : 0x235e3a).fillEllipse(i * 55, h * .9, 100, 55 + (i % 3) * 15);
     }
-    this.loops.push(new SceneryLoop(this.scene,this.forest,'forest',w,h));
+    this.loops.push(new SceneryLoop(this.scene, this.background, 'forest', w, h));
   }
 
   private graphic(parent: Phaser.GameObjects.Container): Phaser.GameObjects.Graphics {

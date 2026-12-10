@@ -4,6 +4,7 @@
   import {
     countdown,
     connected,
+    courseMap,
     leaveRoom,
     leavingRoom,
     me,
@@ -31,7 +32,7 @@
   const kmh = $derived(Math.max(0, Math.round((bike?.speed ?? 0) * 0.09)));
   const progress = $derived(Math.min(100, Math.max(0, ($snapshot?.progress ?? 0) * 100)));
   const danger = $derived($room?.phase === 'playing' && !!$snapshot && chaseGap <= 300);
-  const chaser = $derived(chaserAppearance($snapshot?.progress ?? 0).label);
+  const chaser = $derived(chaserAppearance($courseMap?.biome ?? 'beach').label);
   const jumpLabel = $derived.by(() => {
     if (!bike) return '等待开始';
     const labels = {ready:'可以戳地 · 效率 '+Math.round(bike.jumpEfficiency*100)+'%',airborne:'腾空中 · 落地后再跳',cooldown:'冷却 '+(bike.jumpCooldownMs/1000).toFixed(1)+'s',no_support:'嘴够不到地面 · 调整姿态',resetting:'正在恢复'};

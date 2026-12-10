@@ -126,8 +126,17 @@ export interface Segment {
   to: Point;
 }
 
+/** One fixed backdrop for the whole course. A course is a single place, so the
+ *  scenery never cross-fades halfway through a run. */
+export type Biome = 'beach' | 'forest';
+
 export interface Obstacle {
-  type: 'rock' | 'bomb' | 'reef' | 'driftwood' | 'tide' | 'root' | 'log' | 'thorns';
+  /**
+   * tall  — a high barrier: clear it by standing upright (tall hop, no reach).
+   * long  — a wide marsh: clear it by throwing the body forward (flat, far hop).
+   * The rest are the original terrain furniture.
+   */
+  type: 'rock' | 'bomb' | 'reef' | 'driftwood' | 'tide' | 'root' | 'log' | 'thorns' | 'tall' | 'long';
   cycleMs?: number;
   activeMs?: number;
   warningMs?: number;
@@ -141,6 +150,8 @@ export interface Obstacle {
 export interface GameMap {
   id: string;
   name: string;
+  /** Single backdrop for the entire course. */
+  biome: Biome;
   spawn: Point;
   finishX: number;
   terrain: Segment[];
@@ -148,8 +159,32 @@ export interface GameMap {
   checkpoints: number[];
 }
 
+/** Terrain rows are stored as `[x1, y1, x2, y2]` to keep the map files small. */
+export type RawSegment = [number, number, number, number];
+
+export type RawGameMap = Omit<GameMap, 'terrain'> & {
+  terrain: RawSegment[] | Segment[];
+};
+
+/**
+ * Expand compact terrain rows into points.
+ *
+ * The generator writes flat arrays so a course is one line per segment instead
+ * of a pretty-printed object tree; every consumer goes through this so the rest
+ * of the code only ever sees `{from, to}` segments.
+ */
+export function inflateMap(raw: RawGameMap): GameMap {
+  const terrain = raw.terrain.map((seg): Segment => {
+    if (Array.isArray(seg)) {
+      return { from: { x: seg[0], y: seg[1] }, to: { x: seg[2], y: seg[3] } };
+    }
+    return seg;
+  });
+  return { ...raw, terrain } as GameMap;
+}
+
 export const MAX_PLAYERS = 3;
 export const ROOM_CODE_LENGTH = 6;
-export const DEFAULT_MAP_ID = 'mountain-01';
+export const DEFAULT_MAP_ID = 'coast-01';
 export const SNAPSHOT_INTERVAL = 3; // ticks, 20 Hz at 60 Hz
 export const TICK_HZ = 60;

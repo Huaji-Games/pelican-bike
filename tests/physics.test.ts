@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Matter from 'matter-js';
+import { inflateMap } from '../src/shared/src/types';
 import { Simulation, gradeDrift } from '../src/backend/src/game/simulation';
 import { PHYSICS } from '../src/backend/src/game/config';
 const map = {id:'physics',name:'physics',spawn:{x:500,y:420},finishX:10000,terrain:[{from:{x:0,y:420},to:{x:11000,y:420}}],obstacles:[],checkpoints:[500]};
@@ -109,11 +110,11 @@ test('posture trades jump height for reach: upright goes high, leaning goes far'
 });
 
 test('braking before descents and coordinated jumps clear the course without crashes',()=>{
-  const map=JSON.parse(readFileSync(new URL('../src/backend/maps/mountain-01.json',import.meta.url),'utf8'));
+  const map=inflateMap(JSON.parse(readFileSync(new URL('../src/backend/maps/coast-01.json',import.meta.url)) as any));
   const s:any=new Simulation(map);let last=0;
   try{for(let i=0;i<6000&&!s.getOutcome();i++){const b=bike(s);const jump=b.canJump&&jumpTargets(map).some(x=>b.x>x&&b.x<x+45)&&i-last>35;if(jump)last=i;s.step({pedal:shouldPedal(map,b),lean:balanceInput(b,s.chassis.angularVelocity*60),jump},1/60);}assert.equal(s.getOutcome()?.result,'win');assert.equal(s.getCrashCount(),0);assert.equal(bike(s).hazardHits,0);assert.ok(s.getElapsedMs()>40000);}finally{s.dispose();}
 });
 test('continuous pedalling alone cannot clear the course',()=>{
-  const map=JSON.parse(readFileSync(new URL('../src/backend/maps/mountain-01.json',import.meta.url),'utf8'));
+  const map=inflateMap(JSON.parse(readFileSync(new URL('../src/backend/maps/coast-01.json',import.meta.url)) as any));
   const s=new Simulation(map);try{for(let i=0;i<6000&&!s.getOutcome();i++)s.step({...idle,pedal:true},1/60);assert.equal(s.getOutcome()?.result,'lose');}finally{s.dispose();}
 });

@@ -1,49 +1,95 @@
 import Phaser from 'phaser';
-import {sceneryFrame} from '@pelicant/shared';
 
-/** Twelve pre-rendered frames: the runtime only swaps textures at 8fps. */
+/**
+ * Ambient scenery drawn every frame instead of swapping between twelve cached
+ * textures.
+ *
+ * The old version pre-rendered twelve frames and swapped them at 8 fps, which
+ * reads as a stutter against the 60 Hz game: everything else moves smoothly and
+ * only the waves and leaves tick. Redrawing a handful of lines and ellipses per
+ * frame costs very little and keeps the whole scene at the display refresh rate.
+ */
 export class SceneryLoop {
-  private static nextId=0;
-  private readonly keys:string[]=[];
-  private readonly image:Phaser.GameObjects.Image;
-  private time=0;
-  private frame=0;
-  constructor(private scene:Phaser.Scene,parent:Phaser.GameObjects.Container,kind:'beach'|'forest',width:number,height:number){
-    const w=640,h=400,id=SceneryLoop.nextId++;
-    const g=scene.add.graphics().setVisible(false);
-    for(let frame=0;frame<12;frame++){
-      g.clear();const phase=frame*Math.PI*2/12;
-      if(kind==='beach'){
-        for(let i=0;i<5;i++){
-          const x=i*151-60+Math.sin(phase)*24,y=45+(i%3)*18;
-          g.fillStyle(0xffffff,.68).fillEllipse(x,y,110,22).fillEllipse(x+20,y-9,65,27);
-          g.fillEllipse(x-850,y,110,22).fillEllipse(x+850,y,110,22);
-        }
-        for(let row=0;row<8;row++){
-          const y=170+row*12+Math.sin(phase+row*.7)*3;
-          g.lineStyle(1.5,0xeaffff,.25+Math.sin(phase+row)*.09);
-          for(let col=-1;col<7;col++){const x=col*125+Math.sin(phase+row*.8)*18;g.lineBetween(x,y,x+65,y);}
-        }
-        g.lineStyle(5,0xe5fff2,.6);g.beginPath();
-        for(let x=0;x<=w;x+=12){const y=Math.min(287,410/height*h)+Math.sin(x*.022+phase)*5+Math.sin(phase)*6;if(x===0)g.moveTo(x,y);else g.lineTo(x,y);}g.strokePath();
-        for(let i=0;i<3;i++){const x=100+i*170,y=85+i%2*18;g.lineStyle(2,0x356e87,.7);g.lineBetween(x-6,y+Math.sin(phase+i)*3,x,y);g.lineBetween(x,y,x+6,y+Math.sin(phase+i)*3);}
-      }else{
-        g.fillStyle(0xfff7b8,.035+(Math.sin(phase)+1)*.018);
-        for(let i=0;i<5;i++)g.fillTriangle(i*150+30,0,i*150+60,0,i*150-30+Math.sin(phase)*12,h);
-        for(let i=0;i<22;i++){
-          const x=(i*79)%w+Math.sin(phase+i*.8)*22,y=70+(i*43)%260+Math.cos(phase+i*.7)*17;
-          g.fillStyle(i%3?0xb8d779:0xf8e9a2,.42).fillEllipse(x,y,7,3);
-        }
-        for(let i=0;i<16;i++){
-          const x=i*45,y=Math.min(h-10,420/height*h),sway=Math.sin(phase+i*.4)*8;
-          g.lineStyle(3,0x3c864c,.7).lineBetween(x,y,x+sway,y-40);
-          g.fillStyle(0x5c9a52,.55).fillEllipse(x+sway-5,y-23,22,8).fillEllipse(x+sway+7,y-36,19,7);
+  private readonly gfx: Phaser.GameObjects.Graphics;
+  private time = 0;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    parent: Phaser.GameObjects.Container,
+    private readonly kind: 'beach' | 'forest',
+    private readonly width: number,
+    private readonly height: number,
+  ) {
+    this.gfx = scene.add.graphics();
+    parent.add(this.gfx);
+  }
+
+  update(delta: number): void {
+    // Clamp so a backgrounded tab cannot jump the animation on resume.
+    this.time += Math.min(delta, 100) / 1000;
+    this.draw();
+  }
+
+  destroy(): void {
+    this.gfx.destroy();
+  }
+
+  private draw(): void {
+    const g = this.gfx;
+    const t = this.time;
+    const w = this.width;
+    const h = this.height;
+    g.clear();
+    if (this.kind === 'beach') {
+      // Clouds drifting over the sun.
+      for (let i = 0; i < 5; i++) {
+        const x = ((i * 151 - 60 + t * 9) % (w + 300)) - 150;
+        const y = 45 + (i % 3) * 18;
+        g.fillStyle(0xffffff, .68).fillEllipse(x, y, 110, 22).fillEllipse(x + 20, y - 9, 65, 27);
+        g.fillEllipse(x - 850, y, 110, 22).fillEllipse(x + 850, y, 110, 22);
+      }
+      // Glitter rows scrolling with the swell.
+      for (let row = 0; row < 8; row++) {
+        const y = 170 + row * 12 + Math.sin(t * .9 + row * .7) * 3;
+        g.lineStyle(1.5, 0xeaffff, .25 + Math.sin(t * 1.3 + row) * .09);
+        for (let col = -1; col < 7; col++) {
+          const x = col * 125 + Math.sin(t * 1.1 + row * .8) * 18;
+          g.lineBetween(x, y, x + 65, y);
         }
       }
-      const key='scenery-loop-'+id+'-'+frame;g.generateTexture(key,w,h);this.keys.push(key);
+      // Rolling foam line.
+      g.lineStyle(5, 0xe5fff2, .6).beginPath();
+      for (let x = 0; x <= w; x += 12) {
+        const y = Math.min(287, h) + Math.sin(x * .022 + t * 2) * 5 + Math.sin(t * 2) * 6;
+        if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.strokePath();
+      // Gulls.
+      for (let i = 0; i < 3; i++) {
+        const x = 100 + i * 170;
+        const y = 85 + (i % 2) * 18;
+        g.lineStyle(2, 0x356e87, .7);
+        g.lineBetween(x - 6, y + Math.sin(t * 3 + i) * 3, x, y);
+        g.lineBetween(x, y, x + 6, y + Math.sin(t * 3 + i) * 3);
+      }
+    } else {
+      // God rays breathing slowly.
+      g.fillStyle(0xfff7b8, .035 + (Math.sin(t * .7) + 1) * .018);
+      for (let i = 0; i < 5; i++) g.fillTriangle(i * 150 + 30, 0, i * 150 + 60, 0, i * 150 - 30 + Math.sin(t * .8) * 12, h);
+      // Pollen drifting.
+      for (let i = 0; i < 22; i++) {
+        const x = (i * 79 + t * 14) % w + Math.sin(t * 1.4 + i * .8) * 22;
+        const y = 70 + (i * 43) % 260 + Math.cos(t * 1.2 + i * .7) * 17;
+        g.fillStyle(i % 3 ? 0xb8d779 : 0xf8e9a2, .42).fillEllipse(x, y, 7, 3);
+      }
+      // Grass swaying.
+      for (let i = 0; i < 16; i++) {
+        const x = i * 45;
+        const y = Math.min(h - 10, h);
+        const sway = Math.sin(t * 2 + i * .4) * 8;
+        g.lineStyle(3, 0x3c864c, .7).lineBetween(x, y, x + sway, y - 40);
+        g.fillStyle(0x5c9a52, .55).fillEllipse(x + sway - 5, y - 23, 22, 8).fillEllipse(x + sway + 7, y - 36, 19, 7);
+      }
     }
-    g.destroy();this.image=scene.add.image(0,0,this.keys[0]!).setOrigin(0).setDisplaySize(width,height);parent.add(this.image);
   }
-  update(delta:number):void {this.time+=Math.min(delta,100);const frame=sceneryFrame(this.time);if(frame!==this.frame){this.frame=frame;this.image.setTexture(this.keys[frame]!);}}
-  destroy():void {this.image.destroy();for(const key of this.keys)this.scene.textures.remove(key);}
 }

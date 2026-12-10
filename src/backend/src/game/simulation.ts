@@ -47,16 +47,27 @@ export class Simulation {
   private jumpCooldownMs = 0;
   private jumpCount = 0;
   private tippedForMs = 0;
+  private strandedForMs = 0;
   private resetGuardMs = 0;
   private driveSpeed = 0;
   private bodyLean = 0;
   private jumpLocked = false;
   private leftGroundSinceJump = false;
   private outcome: MatchOutcome | null = null;
+  /** Pursuer pace for this course, derived once from the map difficulty. */
+  private readonly chaseBase: number;
+  private readonly chasePeak: number;
 
   constructor(map: GameMap, config: PhysicsConfig = PHYSICS) {
     this.map = map;
     this.config = config;
+    // A harder course is longer and steeper. Scaling the pursuit with difficulty
+    // stops the first course from being a free win and the last from being an
+    // instant loss with the same fixed chase speed.
+    const difficulty = (map as GameMap & { difficulty?: number }).difficulty ?? 1;
+    const scale = 1 + (difficulty - 1) * config.chaseDifficultyBias;
+    this.chaseBase = config.chaseSpeed * scale;
+    this.chasePeak = config.chaseMaxSpeed * scale;
     this.engine = Engine.create();
     this.engine.gravity.y = 1;
 
@@ -152,11 +163,28 @@ export class Simulation {
     } else {
       this.tippedForMs = 0;
     }
+    // A rigid chassis can wedge on top of a solid obstacle that is shorter than
+    // the bike is long: both wheels dangle and nothing the players press can
+    // free it. Treat a long, motionless hover as a fall so the team respawns at
+    // the checkpoint instead of being stuck until the pursuer arrives.
+    if (!grounded && this.speed() < this.config.strandingSpeed) {
+      this.strandedForMs += ms;
+    } else {
+      this.strandedForMs = 0;
+    }
     if (
       this.resetGuardMs === 0 &&
-      (this.tippedForMs > this.config.crashDelayMs || this.chassis.position.y > this.config.killY)
+      (this.tippedForMs > this.config.crashDelayMs ||
+        this.strandedForMs > this.config.strandedMs ||
+        this.chassis.position.y > this.config.killY)
     ) {
-      this.crash(this.chassis.position.y > this.config.killY ? 'fall' : 'overturn');
+      this.crash(
+        this.chassis.position.y > this.config.killY
+          ? 'fall'
+          : this.strandedForMs > this.config.strandedMs
+            ? 'fall'
+            : 'overturn',
+      );
     }
 
     const headX=this.chassis.position.x+Math.cos(this.chassis.angle)*34+Math.sin(this.chassis.angle)*66;
@@ -168,8 +196,7 @@ export class Simulation {
       if (this.chassis.position.x >= cp) this.checkpointX = Math.max(this.checkpointX, cp);
     }
 
-    const chaseSpeed = this.config.chaseSpeed +
-      (this.config.chaseMaxSpeed - this.config.chaseSpeed) * this.furthestProgress;
+    const chaseSpeed = this.chaseBase + (this.chasePeak - this.chaseBase) * this.furthestProgress;
     this.chaseX += chaseSpeed * dt;
     if (this.chassis.position.x >= this.map.finishX) {
       this.outcome = { result: 'win', reason: 'finish' };
@@ -280,8 +307,21 @@ export class Simulation {
       this.terrain.push(bodies[bodies.length - 1]!);
     }
     for (const o of this.map.obstacles) {
+      // Obstacles are stamped into the road: the box reaches down past the
+      // terrain surface so there is never a gap between the box and the ground.
+      // The old version trusted the authored y. On a sampled curve that left a
+      // tall box floating with its underside above the road, and a bike longer
+      // than the box could come to rest on it with both wheels off the ground —
+      // a permanent stall with no way to drive or fall free.
+      const left = this.groundAt(o.x);
+      const right = this.groundAt(o.x + o.width);
+      const grounds = [left, right].filter((y): y is number => y !== null);
+      const ground = grounds.length ? Math.min(...grounds) : o.y + o.height;
+      const top = ground - o.height;
+      // Extend well below the road so the box can never be undercut.
+      const height = o.height + 80;
       bodies.push(
-        Bodies.rectangle(o.x + o.width / 2, o.y + o.height / 2, o.width, o.height, {
+        Bodies.rectangle(o.x + o.width / 2, top + height / 2, o.width, height, {
           isStatic: true,
           friction: 0.8,
           label: o.type,
@@ -451,6 +491,7 @@ export class Simulation {
     this.lastCrashReason = reason;
     this.crashCount += 1;
     this.tippedForMs = 0;
+    this.strandedForMs = 0;
     this.resetGuardMs = 900;
     this.jumpCooldownMs = 0;
     this.bodyLean = 0;

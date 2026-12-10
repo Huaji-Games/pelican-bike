@@ -8,7 +8,7 @@
   import { createMatchStats, pickHighlight, resetMatchStats, recordMatchStats } from '#lib/game/highlights.ts';
   import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
-  import { finish, leaveRoom, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
+  import { courseMap, finish, leaveRoom, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
   import { syncThemeColor } from '#lib/theme.ts';
 
   let container = $state<HTMLDivElement | null>(null);
@@ -56,7 +56,10 @@
         return res.json() as Promise<GameMap>;
       })
       .then((data) => {
-        if (!cancelled) map = data;
+        if (!cancelled) {
+          map = data;
+          courseMap.set(data);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) mapError = err instanceof Error ? err.message : '赛道加载失败';

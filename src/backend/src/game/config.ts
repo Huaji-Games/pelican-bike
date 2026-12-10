@@ -53,10 +53,20 @@ export interface PhysicsConfig {
   beakReach: number;
   crashAngle: number;
   crashDelayMs: number;
+  /** How long the bike may sit with neither wheel on the ground and no forward
+   *  motion before it counts as stranded. The chassis is a rigid box, so it can
+   *  come to rest on top of a solid obstacle too tall to roll off, with both
+   *  wheels hanging in the air; nothing in the controls can free it. */
+  strandedMs: number;
+  strandingSpeed: number;
   killY: number;
   chaseSpeed: number;
   chaseMaxSpeed: number;
   chaseStartGap: number;
+  /** How much a course's difficulty (1..6) speeds the pursuer up. A harder
+   *  course is longer and steeper, so a fixed chase speed would either be a
+   *  free win on the first course or an instant loss on the last. */
+  chaseDifficultyBias: number;
 }
 
 export const PHYSICS: PhysicsConfig = {
@@ -87,8 +97,11 @@ export const PHYSICS: PhysicsConfig = {
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,
+  strandedMs: 900,
+  strandingSpeed: 40,
   killY: 1000,
-  chaseSpeed: 275,
-  chaseMaxSpeed: 375,
-  chaseStartGap: 1000,
+  chaseSpeed: 60,
+  chaseMaxSpeed: 200,
+  chaseStartGap: 1500,
+  chaseDifficultyBias: .10,
 };
