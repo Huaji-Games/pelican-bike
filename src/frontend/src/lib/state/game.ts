@@ -166,9 +166,28 @@ export async function startGame(): Promise<void> {
 }
 
 export async function rematch(): Promise<void> {
+  await resetToLobby((ack) => getSocket().emit('game:rematch', ack));
+}
+
+/** Advance the ladder after a win: the room picks the next course. */
+export async function nextCourse(): Promise<void> {
+  await resetToLobby((ack) => getSocket().emit('game:next', ack));
+}
+
+/** Pick a specific course in the ladder. */
+export async function chooseCourse(courseId: string): Promise<void> {
   error.set(null);
   try {
-    await request<null>((ack) => getSocket().emit('game:rematch', ack));
+    await request<null>((ack) => getSocket().emit('game:course', { courseId }, ack));
+  } catch (err) {
+    error.set(messageOf(err));
+  }
+}
+
+async function resetToLobby(send: (ack: (res: any) => void) => void): Promise<void> {
+  error.set(null);
+  try {
+    await request<null>(send);
     finish.set(null);
     snapshot.set(null);
     countdown.set(null);

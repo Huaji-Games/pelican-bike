@@ -52,6 +52,14 @@ export function registerHandlers(io: IO, manager: RoomManager): void {
       respondVoid(ack, () => manager.rematch(socket.id));
     });
 
+    socket.on('game:next', (ack) => {
+      respondVoid(ack, () => manager.next(socket.id));
+    });
+
+    socket.on('game:course', (payload, ack) => {
+      respondVoid(ack, () => manager.selectCourse(socket.id, payload.courseId));
+    });
+
     socket.on('game:input', (msg) => {
       if (!msg || !ACTIONS.includes(msg.action) ||
         !Number.isSafeInteger(msg.seq) || msg.seq <= 0 ||

@@ -147,6 +147,16 @@ export class RoomManager {
     room.rematch(session.playerId);
   }
 
+  next(socketId: string): void {
+    const { room, session } = this.lookup(socketId);
+    room.nextCourse(session.playerId);
+  }
+
+  selectCourse(socketId: string, courseId: string): void {
+    const { room } = this.lookup(socketId);
+    room.selectCourse(courseId);
+  }
+
   input(socketId: string, msg: InputMsg): void {
     const session = this.bySocket.get(socketId);
     if (!session) return;

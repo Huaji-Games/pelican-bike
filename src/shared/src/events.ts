@@ -33,6 +33,10 @@ export interface ClientToServerEvents {
   'player:ready': (payload: { ready: boolean }, ack: Ack<null>) => void;
   'game:start': (ack: Ack<null>) => void;
   'game:rematch': (ack: Ack<null>) => void;
+  /** Advance to the course after the one just won. */
+  'game:next': (ack: Ack<null>) => void;
+  /** Pick any course in the ladder (open while the ladder is being tested). */
+  'game:course': (payload: { courseId: string }, ack: Ack<null>) => void;
   'game:input': (payload: InputMsg) => void;
 }
 

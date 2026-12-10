@@ -58,6 +58,14 @@ const BEAK_PIVOT_Y = -62;
 const BEAK_HEAD_X = 34;
 const BEAK_HEAD_Y = -66;
 
+/** Big single-line label shown while the wreck is held on screen. */
+const DEATH_LABEL: Record<string, string> = {
+  head_impact: '车头触地',
+  overturn: '姿态失衡翻车',
+  fall: '坠入沟壑',
+  spikes: '踩到尖刺',
+};
+
 interface BikePose {
   x: number;
   y: number;
@@ -81,6 +89,7 @@ export class GameScene extends Phaser.Scene {
   private curr: GameSnapshot | null = null;
   private receivedAt = 0;
   private beakUntil = 0;
+  private deathText: Phaser.GameObjects.Text | null = null;
 
   private readonly onState = (snapshot: GameSnapshot): void => {
     const old = this.curr;
@@ -138,8 +147,18 @@ export class GameScene extends Phaser.Scene {
     this.drawBike(pose);
     this.obstacles.update(Phaser.Math.Linear(from.elapsedMs,curr.elapsedMs,t));
 
-
     const cam = this.cameras.main;
+    // While the wreck is being shown the camera holds still: the point of the
+    // pause is to let the team read what killed them, and a drifting camera
+    // pulls attention away from it.
+    if (curr.bike.deathHoldMs > 0) {
+      this.showDeathFrame(curr.bike.lastCrashReason);
+      this.scenery.update((pose.x - this.map.spawn.x) / (this.map.finishX - this.map.spawn.x), cam.scrollX, delta);
+      this.chaser.update(chaseX, time);
+      return;
+    }
+    this.clearDeathFrame();
+
     const targetX = pose.x - cam.width * 0.36;
     const targetY = pose.y - cam.height * 0.56;
     const maxX = Math.max(0, this.map.finishX + 900 - cam.width);
@@ -147,6 +166,33 @@ export class GameScene extends Phaser.Scene {
     cam.scrollY += (Phaser.Math.Clamp(targetY, -360, 760) - cam.scrollY) * 0.08;
     this.scenery.update((pose.x - this.map.spawn.x) / (this.map.finishX - this.map.spawn.x), cam.scrollX, delta);
     this.chaser.update(chaseX, time);
+  }
+
+  /** Freeze frame text naming the cause of death. */
+  private showDeathFrame(reason: string | null): void {
+    if (!this.deathText) {
+      this.deathText = this.add
+        .text(0, 0, '', {
+          fontFamily: 'system-ui, sans-serif',
+          fontSize: '28px',
+          color: '#fff4e0',
+          stroke: '#5a1f10',
+          strokeThickness: 5,
+          align: 'center',
+        })
+        .setScrollFactor(0)
+        .setDepth(40)
+        .setOrigin(0.5);
+    }
+    const label = reason ? DEATH_LABEL[reason] ?? '翻车了' : '翻车了';
+    this.deathText.setText(`✕ ${label}`);
+    this.deathText.setVisible(true);
+    const cam = this.cameras.main;
+    this.deathText.setPosition(cam.width / 2, cam.height * 0.2);
+  }
+
+  private clearDeathFrame(): void {
+    this.deathText?.setVisible(false);
   }
 
   private drawWorld(): void {
@@ -180,10 +226,6 @@ export class GameScene extends Phaser.Scene {
   private drawBike(pose: BikePose): void {
     const g = this.bikeGfx;
     g.clear();
-
-    // Contact shadow keeps the bike planted on the snow.
-    g.fillStyle(C.inkSoft, 0.14);
-    g.fillEllipse(pose.x, pose.y + 40, 152, 16);
 
     this.drawWheel(g, pose.rearX, pose.rearY, pose.rearAngle, C.skyDeep);
     this.drawWheel(g, pose.frontX, pose.frontY, pose.frontAngle, C.sky);

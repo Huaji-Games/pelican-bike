@@ -9,10 +9,12 @@
     type Role,
   } from '@pelicant/shared';
   import SceneBackdrop from '#lib/components/SceneBackdrop.svelte';
+  import CoursePicker from '#lib/components/CoursePicker.svelte';
   import RoleGlyph from '#lib/components/RoleGlyph.svelte';
   import { press } from '#lib/motion/actions.ts';
   import { syncThemeColor } from '#lib/theme.ts';
   import {
+    chooseCourse,
     chooseRole,
     connected,
     dismissError,
@@ -220,6 +222,7 @@
       </div>
 
       <section class="actions">
+        <CoursePicker room={$room} {isHost} onPick={chooseCourse} />
         <p class="hint">
           {$me?.role
             ? `你负责「${ROLE_META[$me.role].label}」：${ROLE_META[$me.role].ability}`
@@ -600,15 +603,30 @@
 
   .actions {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
+    align-items: stretch;
     gap: 18px;
-    flex-wrap: wrap;
     padding: clamp(20px, 3vw, 28px) clamp(22px, 3vw, 32px);
     border: 1px solid var(--c-edge);
     border-radius: 14px;
     background: var(--c-paper);
     box-shadow: 6px 6px 0 var(--c-line);
+  }
+
+  /* The picker provides its own card, so it sits flush inside the actions card. */
+  .actions > :global(.courses) {
+    box-shadow: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .actions > .hint {
+    margin: 0;
+  }
+
+  .actions > .btn-row {
+    justify-content: flex-end;
   }
 
   .hint {

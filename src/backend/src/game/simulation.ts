@@ -1,6 +1,6 @@
 import Matter from 'matter-js';
-import { hazardPhase, type Obstacle } from '@pelicant/shared';
-import type { GameMap, GameSnapshot, JumpStatus, RoomPhase } from '@pelicant/shared';
+import { hazardPhase, placeObstacle, placeObstacles, type Obstacle } from '@pelicant/shared';
+import type { CrashReason, GameMap, GameSnapshot, JumpStatus, RoomPhase } from '@pelicant/shared';
 import { PHYSICS, type PhysicsConfig } from './config';
 
 const { Engine, Bodies, Body, Composite, Constraint, Query } = Matter;
@@ -32,6 +32,8 @@ export class Simulation {
   private readonly front: Matter.Body;
   private readonly terrain: Matter.Body[] = [];
   private readonly hazards: {body:Matter.Body; obstacle:Obstacle; touching:boolean}[] = [];
+  /** Spike beds and bombs: contact is resolved immediately rather than per tick. */
+  private readonly killers: {body:Matter.Body; obstacle:Obstacle}[] = [];
   private hazardHits = 0;
   private hazardImpact: 'tide' | 'thorns' | null = null;
   private hazardUntil = 0;
@@ -39,7 +41,7 @@ export class Simulation {
   private readonly config: PhysicsConfig;
 
   private elapsed = 0;
-  private lastCrashReason: 'head_impact' | 'overturn' | 'fall' | null = null;
+  private lastCrashReason: CrashReason | null = null;
   private chaseX: number;
   private furthestProgress = 0;
   private crashCount = 0;
@@ -49,6 +51,14 @@ export class Simulation {
   private tippedForMs = 0;
   private strandedForMs = 0;
   private resetGuardMs = 0;
+  /** Time left of the frozen "you died" beat before the respawn. */
+  private holdMs = 0;
+  /** Time left of an explosion flight. While this runs the bike is airborne and
+   *  the normal death checks are suspended, so the blast is actually visible. */
+  private blastMs = 0;
+  /** True while a bomb's launch window is running, so the same bomb cannot fire
+   *  again on the way through. */
+  private detached = false;
   private driveSpeed = 0;
   private bodyLean = 0;
   private jumpLocked = false;
@@ -115,9 +125,32 @@ export class Simulation {
     this.elapsed += dt;
     this.jumpCooldownMs = Math.max(0, this.jumpCooldownMs - ms);
     this.resetGuardMs = Math.max(0, this.resetGuardMs - ms);
+    // The wreck is held still on screen for a moment, then the bike snaps back
+    // to the checkpoint. Doing the teleport instantly made every death look like
+    // the bike simply vanished, so the players never saw what killed them.
+    if (this.holdMs > 0) {
+      this.holdMs = Math.max(0, this.holdMs - ms);
+      if (this.holdMs === 0) this.respawn();
+    }
 
     const grounded = this.isGrounded();
     const angle = normalizeAngle(this.chassis.angle);
+
+    // An explosion flight: the bike is thrown through the air. This is NOT a
+    // death — a bomb only costs distance and control, not a respawn. The normal
+    // driving and crash checks are suspended for the flight, then everything
+    // returns to normal wherever the bike lands.
+    if (this.blastMs > 0) {
+      this.blastMs = Math.max(0, this.blastMs - ms);
+      this.updateBodyLean(input.lean, false, dt);
+      Engine.update(this.engine, ms);
+      Body.setAngularVelocity(
+        this.chassis,
+        clamp(this.chassis.angularVelocity, -this.config.airMaxPitchRate, this.config.airMaxPitchRate),
+      );
+      if (this.blastMs === 0) this.detached = false;
+      return;
+    }
 
     if (this.jumpLocked) {
       if (!grounded) this.leftGroundSinceJump = true;
@@ -237,6 +270,8 @@ export class Simulation {
         slope: this.supportAngle(),
         descentRisk: this.supportAngle() > .28 ? 'caution' : 'safe',
         lastCrashReason: this.lastCrashReason,
+        deathHoldMs: Math.ceil(this.holdMs),
+        blasted: this.blastMs > 0,
         hazardHits: this.hazardHits,
         hazardImpact: this.elapsed*1000 < this.hazardUntil ? this.hazardImpact : null,
       },
@@ -306,29 +341,32 @@ export class Simulation {
       );
       this.terrain.push(bodies[bodies.length - 1]!);
     }
-    for (const o of this.map.obstacles) {
-      // Obstacles are stamped into the road: the box reaches down past the
-      // terrain surface so there is never a gap between the box and the ground.
-      // The old version trusted the authored y. On a sampled curve that left a
-      // tall box floating with its underside above the road, and a bike longer
-      // than the box could come to rest on it with both wheels off the ground —
-      // a permanent stall with no way to drive or fall free.
-      const left = this.groundAt(o.x);
-      const right = this.groundAt(o.x + o.width);
-      const grounds = [left, right].filter((y): y is number => y !== null);
-      const ground = grounds.length ? Math.min(...grounds) : o.y + o.height;
-      const top = ground - o.height;
-      // Extend well below the road so the box can never be undercut.
-      const height = o.height + 80;
-      bodies.push(
-        Bodies.rectangle(o.x + o.width / 2, top + height / 2, o.width, height, {
-          isStatic: true,
-          friction: 0.8,
-          label: o.type,
-          isSensor: o.type === 'tide' || o.type === 'thorns',
-        }),
-      );
-      if(o.type==='tide'||o.type==='thorns') this.hazards.push({body:bodies[bodies.length-1]!,obstacle:o,touching:false});
+    for (const placed of placeObstacles(this.map.terrain, this.map.obstacles)) {
+      // The obstacle stands on the road: its base sits on the terrain and its
+      // body is rotated to match the slope. Physics and rendering both go
+      // through placeObstacle, so the box you see is the box you hit.
+      //
+      // Work in the road's own frame: `normal` points up out of the surface and
+      // `angle` says how the road is tilted. The body is `depth` tall starting
+      // at the surface, and its centre is half of that along the normal.
+      const { obstacle: o, x, y, angle, width, height } = placed;
+      const depth = height + 80;
+      const normalX = -Math.sin(angle);
+      const normalY = Math.cos(angle);
+      const cx = x + normalX * (depth / 2);
+      const cy = y + normalY * (depth / 2);
+      const body = Bodies.rectangle(cx, cy, width, depth, {
+        isStatic: true,
+        angle,
+        friction: 0.8,
+        label: o.type,
+        // Spikes and bombs kill on contact, so they are sensors: a solid body
+        // would let the wheels ride up over them and survive instead of dying.
+        isSensor: o.type === 'spikes' || o.type === 'bomb' || o.type === 'tide' || o.type === 'thorns',
+      });
+      bodies.push(body);
+      if (o.type === 'tide' || o.type === 'thorns') this.hazards.push({ body, obstacle: o, touching: false });
+      if (o.type === 'spikes' || o.type === 'bomb') this.killers.push({ body, obstacle: o });
     }
     return bodies;
   }
@@ -347,6 +385,55 @@ export class Simulation {
       }
       hazard.touching=touching;
     }
+    // Spikes and bombs are not a slow-down, they are lethal. The test uses the
+    // wheel bottoms against the body's own bounds, so it behaves the same
+    // whether the obstacle stands on flat road or leans with a slope.
+    if (this.resetGuardMs > 0) return;
+    const wheelBottom = (w: Matter.Body) => w.position.y + this.config.wheelRadius;
+    for (const killer of this.killers) {
+      // A bomb that already went off must not fire again on the way through.
+      if (killer.obstacle.type === 'bomb' && this.detached) continue;
+      const bounds = killer.body.bounds;
+      const inX = (x: number) =>
+        x > bounds.min.x - this.config.wheelRadius && x < bounds.max.x + this.config.wheelRadius;
+      const low = Math.min(wheelBottom(this.rear), wheelBottom(this.front));
+      const onTop = low > bounds.min.y - 6;
+      if (!(inX(this.rear.position.x) || inX(this.front.position.x)) || !onTop) continue;
+      if (killer.obstacle.type === 'bomb') this.detonate(killer.obstacle);
+      else this.crash('spikes');
+      return;
+    }
+  }
+
+  /** Blast the whole assembly away from the bomb. A bomb is a setback, not a
+   *  death: it costs the team distance and control but never sends them back to
+   *  the checkpoint. */
+  private detonate(obstacle: Obstacle): void {
+    // Use the placed position so the blast centre follows the road on a slope.
+    const placed = placeObstacle(this.map.terrain, obstacle);
+    const centre = {
+      x: placed.x,
+      y: placed.y - placed.height / 2,
+    };
+    const dx = this.chassis.position.x - centre.x;
+    const dy = this.chassis.position.y - centre.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const blast = this.config.bombBlastSpeed;
+    // Throw the bike directly away from the blast centre: clipping the near side
+    // shoves it forward, clipping the far side knocks it back. Small blasts like
+    // this should push along the contact normal, not along the rider's heading.
+    // A bike caught exactly on the centre has no direction, so fall back to the
+    // way it was travelling rather than leaving it with a straight-up pop.
+    const awayX = Math.abs(dx) > 1 ? dx / len : Math.sign(this.chassis.velocity.x) || 1;
+    for (const body of [this.chassis, this.rear, this.front]) {
+      Body.setVelocity(body, {
+        x: body.velocity.x + awayX * blast,
+        y: body.velocity.y - this.config.bombBlastLift,
+      });
+    }
+    Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + .25);
+    this.detached = true;
+    this.blastMs = this.config.bombBlastMs;
   }
 
   private wheelGrounded(wheel: Matter.Body): boolean {
@@ -377,11 +464,24 @@ export class Simulation {
   private applyDrive(pedal: boolean, dt: number): void {
     const grounded = this.isGrounded();
     const slope=this.supportAngle();
+    // Gravity along the road. Positive slope is a descent, so this pulls the
+    // bike forward downhill and holds it back uphill.
     const gravity=grounded?this.config.downhillAccel*Math.sin(slope):0;
     if(grounded){
       const cap=slope>.12?this.config.downhillMaxSpeed:this.config.maxSpeed;
-      this.driveSpeed=clamp(this.driveSpeed+((pedal?this.config.accel:-260)+gravity)*dt,0,cap);
-    }else if(!pedal) this.driveSpeed=Math.max(0,this.driveSpeed-260*dt);
+      // Coasting is not a fixed brake: release the pedal and the grade decides.
+      // A descent keeps rolling (gravity beats the light drag) and a climb
+      // stalls, then slides back down the hill the player failed to power up.
+      const drag = pedal ? this.config.accel : -this.config.coastDrag;
+      // Rolling backwards only happens when a climb actually pushes the bike
+      // back. On level ground the bike simply coasts to a stop; letting it go
+      // negative there would make it drift backwards for no reason. Gravity
+      // still points downhill while sliding, so the reverse speed is capped too
+      // or the slope would feed its own slide.
+      const backDriven = slope < -.02;
+      const floor = backDriven ? -this.config.rollbackMaxSpeed : 0;
+      this.driveSpeed=clamp(this.driveSpeed+(drag+gravity)*dt,floor,cap);
+    }else if(!pedal) this.driveSpeed=Math.max(-this.config.rollbackMaxSpeed,this.driveSpeed-this.config.coastDrag*dt);
     if (!grounded) return;
     // Bounded feedback preserves a collision impulse instead of replacing the
     // chassis velocity with the requested cruising speed in one physics step.
@@ -487,12 +587,18 @@ export class Simulation {
     this.leftGroundSinceJump=false;
   }
 
+  /**
+   * The bike died. This does not move it yet: the scene freezes on the wreck so
+   * the team can see what killed them, and only after the hold does it snap back
+   * to the checkpoint. Dying is not losing; only the pursuer ends a match.
+   */
   private crash(reason: NonNullable<Simulation['lastCrashReason']> = 'overturn'): void {
     this.lastCrashReason = reason;
     this.crashCount += 1;
     this.tippedForMs = 0;
     this.strandedForMs = 0;
-    this.resetGuardMs = 900;
+    this.holdMs = this.config.deathHoldMs;
+    this.resetGuardMs = this.config.deathHoldMs;
     this.jumpCooldownMs = 0;
     this.bodyLean = 0;
     this.hazardUntil = 0;
@@ -500,11 +606,25 @@ export class Simulation {
     this.driveSpeed = 0;
     this.jumpLocked = false;
     this.leftGroundSinceJump = false;
+    // Freeze the wreck in place. The hold is judged by the clock, not by the
+    // physics, but stopping the bodies keeps the corpse from sliding away while
+    // the camera is supposed to be showing it.
+    for (const body of [this.chassis, this.rear, this.front]) {
+      Body.setVelocity(body, { x: 0, y: 0 });
+      Body.setAngularVelocity(body, 0);
+    }
+  }
 
+  /** Snap the assembly back to the last checkpoint after the death hold. */
+  private respawn(): void {
     const x = this.checkpointX;
     const ground = this.groundAt(x) ?? this.map.spawn.y;
     const y = ground - this.config.wheelRadius - this.config.wheelOffsetY;
     const half = this.config.wheelBase / 2;
+    // A bomb may have gone off during this life; clear it so the next life can
+    // be blown up by the same bomb again.
+    this.detached = false;
+    this.blastMs = 0;
 
     Body.setPosition(this.chassis, { x, y });
     Body.setAngle(this.chassis, 0);

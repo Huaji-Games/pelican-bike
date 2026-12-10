@@ -31,6 +31,11 @@ export interface RoomView {
   phase: RoomPhase;
   hostId: string;
   players: Player[];
+  /** Course being played, and the whole ladder in order. */
+  courseId: string;
+  courses: string[];
+  /** How many courses the room has already won this session. */
+  cleared: number;
 }
 
 export type InputAction = 'pedal' | 'leanLeft' | 'leanRight' | 'jump';
@@ -49,6 +54,15 @@ export interface WheelSnapshot {
 
 export type JumpStatus = 'ready' | 'airborne' | 'cooldown' | 'no_support' | 'resetting';
 
+/** Why the bike went back to the checkpoint. These are deaths, not losses;
+ *  losing is only when the pursuer catches the team. A bomb is not in this list
+ *  on purpose: it throws the bike without killing it. */
+export type CrashReason =
+  | 'head_impact'
+  | 'overturn'
+  | 'fall'
+  | 'spikes';
+
 export interface BikeSnapshot {
   x: number;
   y: number;
@@ -65,7 +79,11 @@ export interface BikeSnapshot {
   jumpCount: number;
   slope: number;
   descentRisk: 'safe' | 'caution' | 'danger';
-  lastCrashReason: 'head_impact' | 'overturn' | 'fall' | null;
+  lastCrashReason: CrashReason | null;
+  /** Milliseconds left of the frozen "you died" beat; 0 when riding normally. */
+  deathHoldMs: number;
+  /** True while a bomb blast is throwing the bike. Not a death. */
+  blasted: boolean;
   hazardHits: number;
   hazardImpact: 'tide' | 'thorns' | null;
 }
@@ -103,6 +121,11 @@ export interface FinishResult {
   elapsedMs: number;
   progress: number;
   crashCount: number;
+  /** Course that was just played, and what comes next (null when it was last). */
+  courseId: string;
+  nextCourseId: string | null;
+  /** True once every course in the ladder has been won. */
+  ladderComplete: boolean;
 }
 
 export interface SessionInfo {
@@ -132,19 +155,100 @@ export type Biome = 'beach' | 'forest';
 
 export interface Obstacle {
   /**
-   * tall  — a high barrier: clear it by standing upright (tall hop, no reach).
-   * long  — a wide marsh: clear it by throwing the body forward (flat, far hop).
+   * tall   — a high barrier: clear it by standing upright (tall hop, no reach).
+   * spikes — a bed of spikes: touching it kills, so it must be cleared outright.
+   * bomb   — an explosive: a clean hop over it is fine, clipping it throws the
+   *          pelican a long way and usually ends the run.
    * The rest are the original terrain furniture.
    */
-  type: 'rock' | 'bomb' | 'reef' | 'driftwood' | 'tide' | 'root' | 'log' | 'thorns' | 'tall' | 'long';
+  type: 'rock' | 'bomb' | 'reef' | 'driftwood' | 'tide' | 'root' | 'log' | 'thorns' | 'tall' | 'spikes';
   cycleMs?: number;
   activeMs?: number;
   warningMs?: number;
   offsetMs?: number;
+  /** Where the obstacle stands along the course. Everything else about its
+   *  placement — height above the road and the angle it leans at — is derived
+   *  from the terrain, so an obstacle dropped on a slope sits on the slope
+   *  instead of hovering or being buried. */
   x: number;
-  y: number;
+  /** Footprint along the road, and how far it sticks up from the road surface. */
   width: number;
   height: number;
+}
+
+/**
+ * An obstacle resolved against the terrain: where its centre is, and how far it
+ * is rotated to lie flat on the road. The server builds physics bodies from
+ * this and the client draws the same numbers, so what you see is exactly what
+ * you hit.
+ */
+export interface PlacedObstacle {
+  obstacle: Obstacle;
+  /** Centre of the obstacle's footprint, on the road surface. */
+  x: number;
+  y: number;
+  /** Road angle under the obstacle, in radians (positive = downhill to the right). */
+  angle: number;
+  /** How far to slide up along the road normal to stand on the surface. */
+  width: number;
+  height: number;
+}
+
+/** Ground height at an x, read straight from the terrain segments. */
+export function groundHeightAt(terrain: Segment[], x: number): number | null {
+  for (const seg of terrain) {
+    const lo = Math.min(seg.from.x, seg.to.x);
+    const hi = Math.max(seg.from.x, seg.to.x);
+    if (x < lo || x > hi || seg.to.x === seg.from.x) continue;
+    const t = (x - seg.from.x) / (seg.to.x - seg.from.x);
+    return seg.from.y + t * (seg.to.y - seg.from.y);
+  }
+  return null;
+}
+
+/** Road angle at an x, in radians. 0 when the point is off the terrain. */
+export function slopeAt(terrain: Segment[], x: number): number {
+  for (const seg of terrain) {
+    const lo = Math.min(seg.from.x, seg.to.x);
+    const hi = Math.max(seg.from.x, seg.to.x);
+    if (x < lo || x > hi) continue;
+    return Math.atan2(seg.to.y - seg.from.y, seg.to.x - seg.from.x);
+  }
+  return 0;
+}
+
+/**
+ * Resolve an obstacle against the road.
+ *
+ * Only `x` is authored. The road under that point decides the height, and the
+ * road's slope decides the rotation, so the same data works on flat ground and
+ * on a 30-degree climb. Both edges are sampled and the *lower* one wins: an
+ * obstacle spanning a convex crest then sits with its base touching the lowest
+ * of its footprint instead of floating over the seam.
+ */
+export function placeObstacle(terrain: Segment[], obstacle: Obstacle): PlacedObstacle {
+  const centreX = obstacle.x + obstacle.width / 2;
+  // The road between two samples is a straight line, so putting the base at the
+  // centre's ground height and rotating by the centre's slope lays the obstacle
+  // exactly onto the road. Sampling only the centre is also what keeps the art
+  // and the physics body agreeing: both are centred on this single point.
+  const ground = groundHeightAt(terrain, centreX);
+  const angle = slopeAt(terrain, centreX);
+  return {
+    obstacle,
+    x: centreX,
+    // No terrain under the footprint: fall back to 0 so a hand-written map still
+    // produces something drawable instead of NaN.
+    y: ground ?? 0,
+    angle,
+    width: obstacle.width,
+    height: obstacle.height,
+  };
+}
+
+/** Resolve every obstacle in a map. */
+export function placeObstacles(terrain: Segment[], obstacles: Obstacle[]): PlacedObstacle[] {
+  return obstacles.map((o) => placeObstacle(terrain, o));
 }
 
 export interface GameMap {

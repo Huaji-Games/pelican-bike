@@ -35,32 +35,32 @@ const COURSES = [
   {
     id: 'coast-01', name: '初见海岸', biome: 'beach', difficulty: 1,
     profile: { grade: .10, waves: [7200, 2600], gaps: 4 },
-    obstacles: { tall: 2, long: 1, reef: 2, driftwood: 1, tide: 1 },
+    obstacles: { tall: 2, spikes: 1, bomb: 1, reef: 2, driftwood: 1, tide: 1 },
   },
   {
     id: 'coast-02', name: '碎浪缓坡', biome: 'beach', difficulty: 2,
     profile: { grade: .17, waves: [6400, 2400], gaps: 6 },
-    obstacles: { tall: 3, long: 2, reef: 2, driftwood: 2, tide: 2, thorns: 1 },
+    obstacles: { tall: 3, spikes: 2, bomb: 1, reef: 2, driftwood: 2, tide: 2, thorns: 1 },
   },
   {
     id: 'coast-03', name: '涨潮礁道', biome: 'beach', difficulty: 3,
     profile: { grade: .24, waves: [5600, 2100, 900], gaps: 8 },
-    obstacles: { tall: 4, long: 3, reef: 3, driftwood: 2, tide: 3, thorns: 2 },
+    obstacles: { tall: 4, spikes: 3, bomb: 2, reef: 3, driftwood: 2, tide: 3, thorns: 2 },
   },
   {
     id: 'woods-01', name: '林缘小径', biome: 'forest', difficulty: 4,
     profile: { grade: .32, waves: [5000, 1900, 800], gaps: 10 },
-    obstacles: { tall: 4, long: 3, root: 3, log: 2, thorns: 2, driftwood: 1 },
+    obstacles: { tall: 4, spikes: 3, bomb: 2, root: 3, log: 2, thorns: 2, driftwood: 1 },
   },
   {
     id: 'woods-02', name: '深林盘根', biome: 'forest', difficulty: 5,
     profile: { grade: .44, waves: [4400, 1700, 720], gaps: 12 },
-    obstacles: { tall: 5, long: 4, root: 4, log: 3, thorns: 3 },
+    obstacles: { tall: 5, spikes: 4, bomb: 3, root: 4, log: 3, thorns: 3 },
   },
   {
     id: 'woods-03', name: '断木绝岭', biome: 'forest', difficulty: 6,
     profile: { grade: .57, waves: [3900, 1500, 640], gaps: 14 },
-    obstacles: { tall: 6, long: 5, root: 4, log: 4, thorns: 4 },
+    obstacles: { tall: 6, spikes: 5, bomb: 4, root: 4, log: 4, thorns: 4 },
   },
 ];
 
@@ -139,29 +139,33 @@ function mulberry32(seed) {
   };
 }
 
-/** Rejection-sample obstacle positions on reasonably flat ground. */
+/**
+ * Place obstacles along the course.
+ *
+ * Only `x` is written. Height above the road and the tilt of the obstacle are
+ * derived from the terrain at load time (`placeObstacles` in the shared types),
+ * so an obstacle can stand on a climb or a descent just as well as on flat
+ * ground. The old format stored a `y`, which meant every obstacle had to be
+ * horizontal — a box with a fixed y is either floating or buried the moment the
+ * road slopes underneath it.
+ */
 function buildObstacles(course, terrain, gaps, checkpoints, rng) {
   const obstacles = [];
   const groundAt = (x) => {
     const seg = terrain.find((s) => x >= s.from.x && x <= s.to.x);
     return seg ? seg.from.y + (seg.to.y - seg.from.y) * (x - seg.from.x) / (seg.to.x - seg.from.x) : null;
   };
-  const slopeAt = (x) => {
-    const seg = terrain.find((s) => x >= s.from.x && x <= s.to.x);
-    return seg ? (seg.to.y - seg.from.y) / (seg.to.x - seg.from.x) : 9;
-  };
-  const clearOf = (x, width) =>
-    !gaps.some((g) => x + width + 120 > g.start && x - 120 < g.start + g.width) &&
-    // A respawn must never drop the bike into an obstacle.
-    !checkpoints.some((cp) => x < cp + 400 && x + width > cp - 400) &&
-    !obstacles.some((o) => x < o.x + o.width + 200 && x + width + 200 > o.x) &&
-    Math.abs(slopeAt(x)) < .1 && Math.abs(slopeAt(x + width)) < .1;
 
   const specs = {
-    // Design reference: a tall barrier is only clearable from an upright hop,
-    // a long marsh only with a forward-thrown body. See jump arc measurements.
+    // Design reference: a tall barrier is only clearable from an upright hop.
     tall: () => ({ width: 34, height: 90 }),
-    long: () => ({ width: 150 + Math.round(rng() * 40), height: 26 }),
+    // Spikes kill on contact and are wide enough that only a committed forward
+    // throw crosses them: measurements show ~80px of lead clears 150px upright
+    // but ~160px is needed once they are 180px wide, so the body player has to
+    // lean forward to buy the distance.
+    spikes: () => ({ width: 150 + Math.round(rng() * 40), height: 22 }),
+    // A bomb is short: a clean hop clears it easily. Clipping it costs the run.
+    bomb: () => ({ width: 30, height: 30 }),
     reef: () => ({ width: 45 + Math.round(rng() * 8), height: 66 + Math.round(rng() * 14) }),
     driftwood: () => ({ width: 60 + Math.round(rng() * 20), height: 28 + Math.round(rng() * 36) }),
     root: () => ({ width: 60 + Math.round(rng() * 20), height: 30 + Math.round(rng() * 28) }),
@@ -173,35 +177,22 @@ function buildObstacles(course, terrain, gaps, checkpoints, rng) {
   for (const [type, count] of Object.entries(course.obstacles)) {
     for (let i = 0; i < count; i++) {
       const spec = specs[type]();
-      let x = 0, ground = null;
-      for (let tries = 0; tries < 600; tries++) {
-        x = 1800 + rng() * (LENGTH - 3200);
-        if (!clearOf(x, spec.width)) continue;
-        // Anchor the obstacle to the LOWEST ground under its footprint, so on a
-        // slope the box is never floating with its bottom above the road (the
-        // bike would drive straight into it) and never buried at the far end.
-        const left = groundAt(x), right = groundAt(x + spec.width);
-        const mid = groundAt(x + spec.width / 2);
-        if (left === null || right === null || mid === null) continue;
-        ground = Math.max(left, right, mid);
-        break;
+      // Only `x` matters now: the height and tilt come from the road under the
+      // footprint, so obstacles sit correctly on a climb or a descent. The only
+      // placement rules left are "not hanging over a cliff" and "not on top of a
+      // respawn or another obstacle".
+      let x = null;
+      for (let tries = 0; tries < 600 && x === null; tries++) {
+        const candidate = 1800 + rng() * (LENGTH - 3200);
+        // Both edges must be on solid ground, otherwise the base would span a gap.
+        if (groundAt(candidate) === null || groundAt(candidate + spec.width) === null) continue;
+        if (gaps.some((g) => candidate + spec.width + 60 > g.start && candidate - 60 < g.start + g.width)) continue;
+        if (checkpoints.some((cp) => candidate < cp + 300 && candidate + spec.width > cp - 300)) continue;
+        if (obstacles.some((o) => candidate < o.x + o.width + 200 && candidate + spec.width + 200 > o.x)) continue;
+        x = candidate;
       }
-      if (ground === null) {
-        // Could not find a clear slot: relax the spacing and retry once, so a
-        // short steep course still gets its barriers instead of silently
-        // shipping with half of them missing.
-        for (let tries = 0; tries < 600; tries++) {
-          x = 1800 + rng() * (LENGTH - 3200);
-          const left = groundAt(x), right = groundAt(x + spec.width);
-          if (left === null || right === null) continue;
-          if (gaps.some((g) => x + spec.width + 60 > g.start && x - 60 < g.start + g.width)) continue;
-          if (obstacles.some((o) => x < o.x + o.width + 90 && x + spec.width + 90 > o.x)) continue;
-          ground = Math.max(left, right);
-          break;
-        }
-      }
-      if (ground === null) continue;
-      const obstacle = { type, x: Math.round(x), y: round(ground - spec.height), width: spec.width, height: spec.height };
+      if (x === null) continue;
+      const obstacle = { type, x: Math.round(x), width: spec.width, height: spec.height };
       if (type === 'tide') {
         obstacle.cycleMs = 4200 + Math.round(rng() * 1400);
         obstacle.activeMs = 1400 + Math.round(rng() * 400);

@@ -7,12 +7,14 @@
     room,
     highlight = null,
     onRematch,
+    onNext,
     onHome,
   }: {
     finish: FinishResult;
     room: RoomView | null;
     highlight?: Highlight | null;
     onRematch: () => void | Promise<void>;
+    onNext: () => void | Promise<void>;
     onHome: () => void | Promise<void>;
   } = $props();
 
@@ -34,6 +36,10 @@
     player_left: '队友离开了',
   };
 
+  // Winning the last course is the real ending, so it gets its own headline.
+  const label = $derived(finish.ladderComplete ? '全部通关' : TITLE[finish.result] ?? '本局结束');
+  const stamp = $derived(finish.ladderComplete ? 'CLEAR' : STAMP[finish.result] ?? 'DONE');
+
   let busy = $state(false);
 
   async function run(action: () => void | Promise<void>): Promise<void> {
@@ -49,9 +55,9 @@
 
 <div class="result-overlay" role="dialog" aria-modal="true" aria-label="本局结算">
   <div class="result-card">
-    <span class="stamp {finish.result}">{STAMP[finish.result] ?? 'DONE'}</span>
+    <span class="stamp {finish.result}">{stamp}</span>
 
-    <h2 class="title {finish.result}">{TITLE[finish.result] ?? '本局结束'}</h2>
+    <h2 class="title {finish.result}">{label}</h2>
     <p class="reason">{REASON[finish.reason] ?? finish.reason}</p>
 
     {#if highlight}
@@ -88,8 +94,21 @@
       </ul>
     {/if}
 
+    {#if room?.courses?.length}
+      <p class="ladder-note">
+        关卡 {Math.min(room.cleared + (finish.result === 'win' ? 1 : 0), room.courses.length)} / {room.courses.length}
+      </p>
+    {/if}
+
     <div class="actions">
-      <button class="btn primary" disabled={busy} onclick={() => run(onRematch)}>再来一局</button>
+      {#if finish.result === 'win' && finish.nextCourseId}
+        <button class="btn primary" disabled={busy} onclick={() => run(onNext)}>下一关</button>
+        <button class="btn ghost" disabled={busy} onclick={() => run(onRematch)}>重玩本关</button>
+      {:else if finish.ladderComplete}
+        <button class="btn primary" disabled={busy} onclick={() => run(onHome)}>全部通关！返回首页</button>
+      {:else}
+        <button class="btn primary" disabled={busy} onclick={() => run(onRematch)}>再来一局</button>
+      {/if}
       <button class="btn ghost" disabled={busy} onclick={() => run(onHome)}>返回首页</button>
     </div>
   </div>
@@ -264,6 +283,14 @@
     flex-wrap: wrap;
     gap: 10px;
     margin-top: 24px;
+  }
+
+  .ladder-note {
+    margin: 14px 0 0;
+    text-align: center;
+    font-size: 12px;
+    letter-spacing: .06em;
+    color: var(--c-ink-soft);
   }
 
   .btn {

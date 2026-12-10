@@ -21,7 +21,7 @@ import {
   type SocketData,
 } from '@pelicant/shared';
 import { Simulation } from '../game/simulation';
-import { DEFAULT_MAP_ID, loadMap } from '../game/maps';
+import { DEFAULT_MAP_ID, availableMaps, loadMap } from '../game/maps';
 import { PHYSICS } from '../game/config';
 import { fail } from './errors';
 
@@ -84,6 +84,10 @@ export class Room {
   private lastTickAt = 0;
   private accumulator = 0;
   private closed = false;
+  /** Course ladder: which courses exist, which one is selected, how many won. */
+  private courseId = DEFAULT_MAP_ID;
+  private readonly courses = availableMaps();
+  private cleared = 0;
 
   constructor(code: string) {
     this.code = code;
@@ -103,7 +107,15 @@ export class Room {
         host: id === this.hostId,
       });
     }
-    return { code: this.code, phase: this.phase, hostId: this.hostId, players };
+    return {
+      code: this.code,
+      phase: this.phase,
+      hostId: this.hostId,
+      players,
+      courseId: this.courseId,
+      courses: this.courses,
+      cleared: this.cleared,
+    };
   }
 
   addPlayer(playerId: string, socket: GameSocket, nickname: string): void {
@@ -213,7 +225,7 @@ export class Room {
       if (!m.ready) fail('not_ready', '有玩家尚未准备');
     }
 
-    const map = loadMap(DEFAULT_MAP_ID);
+    const map = loadMap(this.courseId);
     if (!map) fail('map_error', '赛道加载失败');
 
     this.sim = new Simulation(map, PHYSICS);
@@ -236,6 +248,40 @@ export class Room {
     if (this.phase !== 'finished') fail('not_finished', '当前不在结算阶段');
     if (!this.members.has(playerId)) fail('not_in_room', '你不在房间中');
 
+    this.toLobby();
+  }
+
+  /**
+   * Advance the ladder. Only valid after a win; the room returns to the lobby
+   * with the next course selected so the host can start it again.
+   */
+  nextCourse(playerId: string): void {
+    if (this.phase !== 'finished') fail('not_finished', '当前不在结算阶段');
+    if (!this.members.has(playerId)) fail('not_in_room', '你不在房间中');
+    if (this.result?.result !== 'win') fail('not_cleared', '只有通关后才能进入下一关');
+
+    this.cleared = Math.max(this.cleared, this.courses.indexOf(this.courseId) + 1);
+    this.selectCourse(this.nextCourseOf(this.courseId) ?? this.courseId);
+    this.toLobby();
+  }
+
+  /** Pick any course from the ladder. Open to everyone while testing. */
+  selectCourse(courseId: string): void {
+    if (!this.courses.includes(courseId)) fail('unknown_course', '没有这条赛道');
+    if (this.phase === 'playing' || this.phase === 'countdown') {
+      fail('game_in_progress', '对局进行中不能换赛道');
+    }
+    this.courseId = courseId;
+    this.broadcastRoom();
+  }
+
+  private nextCourseOf(courseId: string): string | null {
+    const index = this.courses.indexOf(courseId);
+    return index >= 0 && index + 1 < this.courses.length ? this.courses[index + 1]! : null;
+  }
+
+  /** Shared teardown back to the lobby: keeps the selected course. */
+  private toLobby(): void {
     this.sim?.dispose();
     this.sim = null;
     this.matchId = '';
@@ -409,6 +455,9 @@ export class Room {
       elapsedMs: this.sim.getElapsedMs(),
       progress: this.sim.getFurthestProgress(),
       crashCount: this.sim.getCrashCount(),
+      courseId: this.courseId,
+      nextCourseId: result === 'win' ? this.nextCourseOf(this.courseId) : null,
+      ladderComplete: result === 'win' && this.nextCourseOf(this.courseId) === null,
     };
     this.result = finish;
     const snap = this.snapshotWithActivity();

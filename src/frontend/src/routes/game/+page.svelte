@@ -2,13 +2,12 @@
   import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { get } from 'svelte/store';
-  import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';
-  import Hud from '#lib/components/Hud.svelte';
+  import { DEFAULT_MAP_ID, type GameMap, type InputAction } from '@pelicant/shared';  import Hud from '#lib/components/Hud.svelte';
   import ResultModal from '#lib/components/ResultModal.svelte';
   import { createMatchStats, pickHighlight, resetMatchStats, recordMatchStats } from '#lib/game/highlights.ts';
   import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
-  import { courseMap, finish, leaveRoom, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
+  import { courseMap, finish, leaveRoom, nextCourse, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
   import { syncThemeColor } from '#lib/theme.ts';
 
   let container = $state<HTMLDivElement | null>(null);
@@ -39,18 +38,27 @@
     await rematch();
   }
 
+  async function playNext(): Promise<void> {
+    await nextCourse();
+  }
+
   async function goHome(): Promise<void> {
     await leaveRoom();
     goto('/');
   }
 
   onMount(() => {
-    let cancelled = false;
-
     // Match the mobile browser chrome to the bright game sky.
     const restoreTheme = syncThemeColor('--c-theme-game');
+    return () => restoreTheme();
+  });
 
-    fetch(`/api/maps/${DEFAULT_MAP_ID}`)
+  // Load whatever course the room has selected. It changes when the room moves
+  // to the next stage or someone picks another course from the result screen.
+  $effect(() => {
+    const courseId = $room?.courseId ?? DEFAULT_MAP_ID;
+    let cancelled = false;
+    fetch(`/api/maps/${courseId}`)
       .then((res) => {
         if (!res.ok) throw new Error('赛道加载失败');
         return res.json() as Promise<GameMap>;
@@ -66,7 +74,6 @@
       });
     return () => {
       cancelled = true;
-      restoreTheme();
     };
   });
 
@@ -148,6 +155,7 @@
       room={$room}
       {highlight}
       onRematch={playAgain}
+      onNext={playNext}
       onHome={goHome}
     />
   {/if}

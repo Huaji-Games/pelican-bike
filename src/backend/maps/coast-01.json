@@ -316,13 +316,14 @@
     [24997, 410.7, 25077, 418.1]
   ],
   "obstacles": [
-    {"type":"driftwood","x":4469,"y":439.8,"width":68,"height":54},
-    {"type":"reef","x":8131,"y":280.2,"width":46,"height":69},
-    {"type":"tall","x":10414,"y":302.2,"width":34,"height":90},
-    {"type":"tall","x":13659,"y":373.5,"width":34,"height":90},
-    {"type":"reef","x":15555,"y":267.5,"width":50,"height":79},
-    {"type":"tide","x":16494,"y":288.7,"width":100,"height":42,"cycleMs":4455,"activeMs":1698,"warningMs":900,"offsetMs":603},
-    {"type":"long","x":19199,"y":472.4,"width":158,"height":26}
+    {"type":"reef","x":3664,"width":52,"height":75},
+    {"type":"driftwood","x":4469,"width":68,"height":54},
+    {"type":"reef","x":8131,"width":47,"height":69},
+    {"type":"tall","x":10414,"width":34,"height":90},
+    {"type":"tall","x":13659,"width":34,"height":90},
+    {"type":"bomb","x":14122,"width":30,"height":30},
+    {"type":"tide","x":16494,"width":100,"height":42,"cycleMs":4455,"activeMs":1698,"warningMs":900,"offsetMs":603},
+    {"type":"spikes","x":19199,"width":158,"height":22}
   ],
   "checkpoints": [500, 3000, 6000, 9000, 12000, 14660, 18000, 20480]
 }

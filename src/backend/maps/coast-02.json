@@ -311,18 +311,19 @@
     [24923, 492.2, 25003, 486.3]
   ],
   "obstacles": [
-    {"type":"driftwood","x":2110,"y":291.7,"width":65,"height":60},
-    {"type":"thorns","x":4132,"y":507.6,"width":95,"height":40},
-    {"type":"tall","x":5550,"y":414.8,"width":34,"height":90},
-    {"type":"tide","x":5880,"y":438.4,"width":100,"height":42,"cycleMs":4642,"activeMs":1523,"warningMs":900,"offsetMs":2129},
-    {"type":"long","x":7600,"y":258,"width":158,"height":26},
-    {"type":"tide","x":10906,"y":516.3,"width":100,"height":42,"cycleMs":5583,"activeMs":1446,"warningMs":900,"offsetMs":2147},
-    {"type":"tall","x":13005,"y":296.1,"width":34,"height":90},
-    {"type":"driftwood","x":13918,"y":260.7,"width":72,"height":55},
-    {"type":"tall","x":14426,"y":195.9,"width":34,"height":90},
-    {"type":"long","x":16505,"y":480.4,"width":166,"height":26},
-    {"type":"reef","x":17164,"y":454.5,"width":49,"height":76},
-    {"type":"reef","x":21706,"y":263.1,"width":45,"height":72}
+    {"type":"tide","x":1901,"width":100,"height":42,"cycleMs":4758,"activeMs":1648,"warningMs":900,"offsetMs":2739},
+    {"type":"tall","x":3302,"width":34,"height":90},
+    {"type":"spikes","x":3765,"width":162,"height":22},
+    {"type":"spikes","x":5550,"width":154,"height":22},
+    {"type":"reef","x":6370,"width":46,"height":78},
+    {"type":"driftwood","x":7600,"width":73,"height":35},
+    {"type":"bomb","x":10311,"width":30,"height":30},
+    {"type":"tide","x":12087,"width":100,"height":42,"cycleMs":5158,"activeMs":1576,"warningMs":900,"offsetMs":2114},
+    {"type":"tall","x":12938,"width":34,"height":90},
+    {"type":"tall","x":14426,"width":34,"height":90},
+    {"type":"thorns","x":15497,"width":95,"height":40},
+    {"type":"driftwood","x":20561,"width":66,"height":50},
+    {"type":"reef","x":23164,"width":49,"height":72}
   ],
   "checkpoints": [500, 2800, 5120, 8160, 11520, 14950, 18000, 21000]
 }

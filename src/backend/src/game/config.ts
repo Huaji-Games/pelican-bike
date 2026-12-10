@@ -48,6 +48,12 @@ export interface PhysicsConfig {
   maxSpeed: number;
   downhillAccel: number;
   downhillMaxSpeed: number;
+  /** How hard the bike coasts down, in px/s². Releasing the pedal lets the
+   *  grade take over: a descent keeps rolling, a climb stalls and slides back. */
+  coastDrag: number;
+  /** Fastest the bike may slide backwards down a hill. Without this cap gravity
+   *  feeds its own slide and the bike accelerates off the map backwards. */
+  rollbackMaxSpeed: number;
   jumpVelocity: number;
   jumpCooldownMs: number;
   beakReach: number;
@@ -57,6 +63,16 @@ export interface PhysicsConfig {
    *  motion before it counts as stranded. The chassis is a rigid box, so it can
    *  come to rest on top of a solid obstacle too tall to roll off, with both
    *  wheels hanging in the air; nothing in the controls can free it. */
+  /** Blast impulse from a clipped bomb: horizontal kick and upward lift, in
+   *  px per physics step. Big enough that the throw reads as a real explosion. */
+  bombBlastSpeed: number;
+  bombBlastLift: number;
+  /** How long the explosion flight lasts before the bike is declared dead and
+   *  snaps back. During this window normal crash checks are suspended. */
+  bombBlastMs: number;
+  /** How long the wreck is frozen on screen before the bike respawns at the
+   *  checkpoint. Long enough to read what killed you, short enough not to drag. */
+  deathHoldMs: number;
   strandedMs: number;
   strandingSpeed: number;
   killY: number;
@@ -92,16 +108,28 @@ export const PHYSICS: PhysicsConfig = {
   maxSpeed: 420,
   downhillAccel: 220,
   downhillMaxSpeed: 560,
+  // Level ground must bleed off a release in a couple of seconds, but gravity on
+  // a real descent (220 * sin) still has to beat it or the bike would brake
+  // itself to a stop on every downhill.
+  coastDrag: 230,
+  rollbackMaxSpeed: 150,
   jumpVelocity: 8,
   jumpCooldownMs: 350,
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,
+  bombBlastSpeed: 14,
+  bombBlastLift: 9,
+  bombBlastMs: 700,
+  deathHoldMs: 1000,
   strandedMs: 900,
   strandingSpeed: 40,
   killY: 1000,
-  chaseSpeed: 60,
-  chaseMaxSpeed: 200,
-  chaseStartGap: 1500,
-  chaseDifficultyBias: .10,
+  /** Pursuit pace. The bike cruises near 410 and can reach 560 downhill, so this
+   *  is deliberately slower — it has to lose ground on a clean run — but fast
+   *  enough that a stall or a couple of crashes really costs the team. */
+  chaseSpeed: 190,
+  chaseMaxSpeed: 330,
+  chaseStartGap: 1400,
+  chaseDifficultyBias: .085,
 };

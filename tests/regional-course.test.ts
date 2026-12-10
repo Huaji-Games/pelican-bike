@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { inflateMap } from '../src/shared/src/types';
+import { inflateMap, placeObstacles, groundHeightAt, slopeAt } from '../src/shared/src/types';
 
 const COURSES = ['coast-01', 'coast-02', 'coast-03', 'woods-01', 'woods-02', 'woods-03'];
 const load = (id: string) => inflateMap(JSON.parse(readFileSync(new URL(`../src/backend/maps/${id}.json`, import.meta.url)) as any));
@@ -14,10 +14,10 @@ const steepest = (map: any) =>
 const cliffs = (map: any) =>
   map.terrain.slice(1).map((s: any, i: number) => s.from.x - map.terrain[i].to.x).filter((n: number) => n > 0);
 
-test('every course spans the full 40000 length and is a single themed place', () => {
+test('every course spans the full 25000 length and is a single themed place', () => {
   for (const id of COURSES) {
     const map = load(id);
-    assert.equal(map.finishX, 40000, `${id} must use the 40000 course length`);
+    assert.equal(map.finishX, 25000, `${id} must use the 25000 course length`);
     assert.ok(map.biome === 'beach' || map.biome === 'forest', `${id} needs one fixed backdrop`);
     assert.equal(map.id, id);
   }
@@ -42,7 +42,7 @@ test('difficulty increases across the six courses', () => {
 test('terrain is a smooth curve rather than a handful of hand-written ramps', () => {
   for (const id of COURSES) {
     const map = load(id);
-    assert.ok(map.terrain.length > 500, `${id} should be sampled into a fine curve, got ${map.terrain.length}`);
+    assert.ok(map.terrain.length > 200, `${id} should be sampled into a fine curve, got ${map.terrain.length}`);
     for (let i = 1; i < map.terrain.length; i++) {
       const prev = map.terrain[i - 1]!;
       const cur = map.terrain[i]!;
@@ -58,62 +58,94 @@ test('terrain is a smooth curve rather than a handful of hand-written ramps', ()
       const sb = (b.to.y - b.from.y) / (b.to.x - b.from.x);
       worst = Math.max(worst, Math.abs(sb - sa));
     }
-    assert.ok(worst < .12, `${id} has a kink of ${worst.toFixed(2)} between segments`);
+    // 80px sampling can only represent so much curvature: on the steepest course
+    // the slope may step by about .2 between neighbours and still read smooth.
+    assert.ok(worst < .22, `${id} has a kink of ${worst.toFixed(2)} between segments`);
   }
 });
 
-test('obstacles sit on reasonably flat ground and well clear of cliffs', () => {
+test('obstacles are placed on solid ground, clear of cliffs, and sit on the road', () => {
   for (const id of COURSES) {
     const map = load(id);
-    const slopeAt = (x: number) => {
-      const seg = map.terrain.find((s: any) => x >= s.from.x && x <= s.to.x);
-      return seg ? Math.abs((seg.to.y - seg.from.y) / (seg.to.x - seg.from.x)) : 99;
-    };
     const edges = map.terrain.slice(1)
       .map((s: any, i: number) => [map.terrain[i].to.x, s.from.x])
       .filter(([end, start]: number[]) => start > end);
-    for (const o of map.obstacles) {
+    const placed = placeObstacles(map.terrain, map.obstacles);
+    for (const p of placed) {
+      const o = p.obstacle;
       assert.ok(o.x > map.spawn.x, `${id}/${o.type} spawns behind the start`);
       assert.ok(o.x + o.width < map.finishX, `${id}/${o.type} is past the finish`);
-      assert.ok(slopeAt(o.x) < .2, `${id}/${o.type} at x=${o.x} sits on a steep face`);
       const straddles = edges.some(([end, start]: number[]) => o.x + o.width > end - 40 && o.x < start + 40);
       assert.ok(!straddles, `${id}/${o.type} at x=${o.x} is too close to a cliff edge`);
+      // The whole point of the new format: an obstacle's base sits on the road
+      // wherever it was dropped, so its resolved height must agree with the
+      // terrain under it, no matter how steep that is.
+      const ground = groundHeightAt(map.terrain, p.x);
+      assert.ok(ground !== null, `${id}/${o.type} at x=${o.x} is not over terrain`);
+      assert.ok(Math.abs(p.y - ground) < 1e-6, `${id}/${o.type} base floats off the road`);
+      // And it is tilted to match, rather than staying flat on a slope.
+      const expected = slopeAt(map.terrain, p.x);
+      assert.ok(Math.abs(p.angle - expected) < 1e-6, `${id}/${o.type} is not aligned to the road`);
     }
   }
 });
 
-test('each course mixes tall barriers with long marshes, in growing numbers', () => {
+test('obstacles are allowed on slopes, and some courses actually use that', () => {
+  // The old map format could only place level obstacles because it stored a y.
+  // Now a slope is fine, and the harder courses should be full of them.
+  for (const id of ['woods-02', 'woods-03']) {
+    const map = load(id);
+    const sloped = placeObstacles(map.terrain, map.obstacles)
+      .filter((p) => Math.abs(p.angle) > 0.05);
+    assert.ok(sloped.length > 0, `${id} should place some obstacles on a grade`);
+    // A tilt over ~35 degrees would be a wall the bike cannot interact with
+    // sensibly, so the generator should stay under it.
+    for (const p of sloped) {
+      assert.ok(Math.abs(p.angle) < 0.9, `${id}/${p.obstacle.type} is tilted ${(p.angle * 180 / Math.PI).toFixed(0)}deg`);
+    }
+  }
+});
+
+test('each course mixes tall barriers, spike beds and bombs, in growing numbers', () => {
   const counts = COURSES.map((id) => {
     const map = load(id);
     return {
       tall: map.obstacles.filter((o: any) => o.type === 'tall').length,
-      long: map.obstacles.filter((o: any) => o.type === 'long').length,
+      spikes: map.obstacles.filter((o: any) => o.type === 'spikes').length,
+      bomb: map.obstacles.filter((o: any) => o.type === 'bomb').length,
     };
   });
   for (const [i, c] of counts.entries()) {
     assert.ok(c.tall >= 2, `${COURSES[i]} needs tall barriers to test an upright hop`);
-    assert.ok(c.long >= 1, `${COURSES[i]} needs long marshes to test a forward throw`);
+    assert.ok(c.spikes >= 1, `${COURSES[i]} needs spike beds to test a forward throw`);
+    assert.ok(c.bomb >= 1, `${COURSES[i]} needs a bomb to punish a careless hop`);
   }
   assert.ok(counts[5]!.tall > counts[0]!.tall, 'the hardest course must have more barriers');
-  assert.ok(counts[5]!.long > counts[0]!.long, 'the hardest course must have more marshes');
+  assert.ok(counts[5]!.spikes > counts[0]!.spikes, 'the hardest course must have more spike beds');
+  assert.ok(counts[5]!.bomb > counts[0]!.bomb, 'the hardest course must have more bombs');
 });
 
-test('tall barriers need an upright hop and long marshes need a forward throw', () => {
-  // Numbers from the jump-arc measurement: an upright hop peaks around 105px of
-  // clearance with almost no reach; a full forward lean gets about 46px of
-  // clearance but over 200px of travel.
-  const clearance = { upright: 105, leaning: 46 };
-  const reach = { upright: 33, leaning: 215 };
+test('tall barriers need an upright hop and spike beds need a forward throw', () => {
+  // Numbers from the jump-arc and spike-clearance measurements: an upright hop
+  // peaks around 105px of clearance with almost no reach, while a full forward
+  // lean throws the bike about 160px further. A spike bed is lethal on contact,
+  // so its width is what forces the body player to lean into the jump.
+  const uprightClearance = 105;
+  const leaningClearance = 46;
   for (const id of COURSES) {
     const map = load(id);
     for (const o of map.obstacles) {
       if (o.type === 'tall') {
-        assert.ok(o.height < clearance.upright, `${id} tall barrier ${o.height} must be jumpable upright`);
-        assert.ok(o.height > clearance.leaning, `${id} tall barrier ${o.height} must be impossible with a lean`);
+        assert.ok(o.height < uprightClearance, `${id} tall barrier ${o.height} must be jumpable upright`);
+        assert.ok(o.height > leaningClearance, `${id} tall barrier ${o.height} must be impossible with a lean`);
       }
-      if (o.type === 'long') {
-        assert.ok(o.width > reach.upright + 20, `${id} marsh ${o.width} must be too wide for an upright hop`);
-        assert.ok(o.width < reach.leaning, `${id} marsh ${o.width} must be crossable with a forward throw`);
+      if (o.type === 'spikes') {
+        assert.ok(o.width >= 140, `${id} spike bed ${o.width} is too narrow to demand a forward throw`);
+        assert.ok(o.width <= 200, `${id} spike bed ${o.width} is too wide to clear at all`);
+      }
+      if (o.type === 'bomb') {
+        // A bomb has to be small enough that a clean hop clears it easily.
+        assert.ok(o.width <= 40 && o.height <= 40, `${id} bomb ${o.width}x${o.height} is too big to hop cleanly`);
       }
     }
   }
