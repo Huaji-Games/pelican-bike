@@ -342,19 +342,26 @@ export class Simulation {
       this.terrain.push(bodies[bodies.length - 1]!);
     }
     for (const placed of placeObstacles(this.map.terrain, this.map.obstacles)) {
-      // The obstacle stands on the road: its base sits on the terrain and its
-      // body is rotated to match the slope. Physics and rendering both go
-      // through placeObstacle, so the box you see is the box you hit.
+      // `placed` gives the base of the obstacle sitting on the road, plus the
+      // road's angle. The body has to rise `height` above that base and then
+      // sink 80px below it, so a crest can never undercut the obstacle.
       //
-      // Work in the road's own frame: `normal` points up out of the surface and
-      // `angle` says how the road is tilted. The body is `depth` tall starting
-      // at the surface, and its centre is half of that along the normal.
+      // Getting this sign wrong was what made every obstacle intangible: the box
+      // started at the road and extended *downwards*, so it sat entirely under
+      // the surface and the bike drove straight over the top of it.
       const { obstacle: o, x, y, angle, width, height } = placed;
-      const depth = height + 80;
-      const normalX = -Math.sin(angle);
-      const normalY = Math.cos(angle);
-      const cx = x + normalX * (depth / 2);
-      const cy = y + normalY * (depth / 2);
+      const rise = height; // above the road
+      const sink = 80;     // below the road, so a crest cannot undercut it
+      const depth = rise + sink;
+      // Unit vector pointing up out of the road surface.
+      const upX = -Math.sin(angle);
+      const upY = -Math.cos(angle);
+      // Body centre is halfway between the top of the obstacle and the buried
+      // base: the box spans from `height` above the road to `sink` below it, so
+      // its centre sits (rise - sink) / 2 above the road level.
+      const centreOffset = (rise - sink) / 2;
+      const cx = x + upX * centreOffset;
+      const cy = y + upY * centreOffset;
       const body = Bodies.rectangle(cx, cy, width, depth, {
         isStatic: true,
         angle,
