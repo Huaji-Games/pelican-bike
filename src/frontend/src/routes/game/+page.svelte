@@ -117,6 +117,10 @@
         const initial = get(snapshot);
         if (initial) instance.registry.set('snapshot', initial);
         game = instance;
+        // Expose the running game for debugging and automated visual checks.
+        // It is a plain reference to the instance we already created, so it
+        // costs nothing and makes "is the scene actually drawing" testable.
+        (window as unknown as { __pelicantGame?: unknown }).__pelicantGame = instance;
       } catch (err) {
         mapError = err instanceof Error ? err.message : '游戏渲染初始化失败';
       }

@@ -52,11 +52,19 @@ const HEAD_OFFSET_X = 4;
 const HEAD_OFFSET_Y = -4;
 const NECK_OUTLINE = 17;
 const NECK_WIDTH = 11;
-/** Beak-local origin and head centre the beak triangles were authored around. */
-const BEAK_PIVOT_X = 42;
-const BEAK_PIVOT_Y = -62;
-const BEAK_HEAD_X = 34;
-const BEAK_HEAD_Y = -66;
+
+/**
+ * Geometry for the baked bike textures.
+ *
+ * Each part is rendered once into an offscreen texture and then moved as an
+ * image, so the frame loop never rebuilds the vector art. The origin is where
+ * the part's local (0, 0) sits inside its texture.
+ */
+const BIKE_VIEW_SIZE = 320;
+const BIKE_ORIGIN = { x: 160, y: 190 };
+const HEAD_VIEW_SIZE = 200;
+const HEAD_ORIGIN = { x: 60, y: 140 };
+const WHEEL_VIEW = WHEEL_RADIUS * 2 + 8;
 
 /** Big single-line label shown while the wreck is held on screen. */
 const DEATH_LABEL: Record<string, string> = {
@@ -82,7 +90,6 @@ interface BikePose {
 export class GameScene extends Phaser.Scene {
   private map!: GameMap;
   private scenery!: Scenery;
-  private bikeGfx!: Phaser.GameObjects.Graphics;
   private chaser!: Chaser;
   private obstacles!: RegionalObstacles;
   private prev: GameSnapshot | null = null;
@@ -90,6 +97,23 @@ export class GameScene extends Phaser.Scene {
   private receivedAt = 0;
   private beakUntil = 0;
   private deathText: Phaser.GameObjects.Text | null = null;
+  /** Last string handed to `deathText`, so we only re-layout when it changes. */
+  private deathTextValue = '';
+  /** Scratch pose reused by the interpolation, to avoid per-frame allocation. */
+  private readonly pose: BikePose = {
+    x: 0, y: 0, angle: 0, bodyLean: 0,
+    frontX: 0, frontY: 0, frontAngle: 0,
+    rearX: 0, rearY: 0, rearAngle: 0,
+  };
+  /** Baked bike art; created lazily on the first draw and reused after that. */
+  private bikeTexturesReady = false;
+  private bikeFrame: Phaser.GameObjects.Image | null = null;
+  private bikeBody: Phaser.GameObjects.Image | null = null;
+  private bikeHead: Phaser.GameObjects.Image | null = null;
+  private rearWheel: Phaser.GameObjects.Image | null = null;
+  private frontWheel: Phaser.GameObjects.Image | null = null;
+  /** The neck is stroked live because it stretches with the jab animation. */
+  private neckGfx: Phaser.GameObjects.Graphics | null = null;
 
   private readonly onState = (snapshot: GameSnapshot): void => {
     const old = this.curr;
@@ -120,7 +144,6 @@ export class GameScene extends Phaser.Scene {
     this.obstacles=new RegionalObstacles(this,this.map);
 
     this.chaser = new Chaser(this, this.map);
-    this.bikeGfx = this.add.graphics().setDepth(10);
     this.cameras.main.setBounds(0, -400, this.map.finishX + 900, 1600);
 
     getSocket().on('game:state', this.onState);
@@ -141,7 +164,7 @@ export class GameScene extends Phaser.Scene {
 
     const t = this.prev ? Math.min(1, (performance.now() - this.receivedAt) / 55) : 1;
     const from = this.prev ?? curr;
-    const pose = lerpPose(from.bike, curr.bike, t);
+    const pose = lerpPose(from.bike, curr.bike, t, this.pose);
     const chaseX = Phaser.Math.Linear(from.chaseX, curr.chaseX, t);
 
     this.drawBike(pose);
@@ -170,9 +193,11 @@ export class GameScene extends Phaser.Scene {
 
   /** Freeze frame text naming the cause of death. */
   private showDeathFrame(reason: string | null): void {
+    const label = reason ? DEATH_LABEL[reason] ?? '翻车了' : '翻车了';
+    const text = `✕ ${label}`;
     if (!this.deathText) {
       this.deathText = this.add
-        .text(0, 0, '', {
+        .text(0, 0, text, {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '28px',
           color: '#fff4e0',
@@ -183,16 +208,22 @@ export class GameScene extends Phaser.Scene {
         .setScrollFactor(0)
         .setDepth(40)
         .setOrigin(0.5);
+      this.deathTextValue = text;
+    } else if (this.deathTextValue !== text) {
+      // setText re-lays out the glyphs and re-uploads a texture to the GPU, so
+      // it must only run when the message actually changes. This used to fire
+      // on every frame of the one-second death hold.
+      this.deathText.setText(text);
+      this.deathTextValue = text;
     }
-    const label = reason ? DEATH_LABEL[reason] ?? '翻车了' : '翻车了';
-    this.deathText.setText(`✕ ${label}`);
     this.deathText.setVisible(true);
     const cam = this.cameras.main;
     this.deathText.setPosition(cam.width / 2, cam.height * 0.2);
   }
 
   private clearDeathFrame(): void {
-    this.deathText?.setVisible(false);
+    if (!this.deathText?.visible) return;
+    this.deathText.setVisible(false);
   }
 
   private drawWorld(): void {
@@ -223,101 +254,156 @@ export class GameScene extends Phaser.Scene {
     g.lineBetween(this.map.finishX, 220, this.map.finishX, 520);
   }
 
+  /**
+   * Draw the bike.
+   *
+   * The shapes never change, only where they are and how they are rotated, so
+   * they are baked into three textures once and then moved as sprites. The old
+   * version rebuilt ~60 primitives into a Graphics object every single frame,
+   * which is the single biggest per-frame cost in the scene. Now each frame is
+   * a handful of transform updates plus two wheel rotations.
+   *
+   * The rig is split along the same joints the animation uses:
+   *   - body    : rides at the frame origin, offset and rolled by body lean
+   *   - head    : rides at the neck tip, additionally lifted by the jab
+   *   - wheels  : independent rotation, drawn straight into the main layer
+   */
   private drawBike(pose: BikePose): void {
-    const g = this.bikeGfx;
-    g.clear();
+    this.ensureBikeTextures();
 
-    this.drawWheel(g, pose.rearX, pose.rearY, pose.rearAngle, C.skyDeep);
-    this.drawWheel(g, pose.frontX, pose.frontY, pose.frontAngle, C.sky);
+    // Every part is baked with its local (0,0) placed at BIKE_ORIGIN inside the
+    // texture, and its origin is set to the same fraction, so an image's
+    // position/rotation is exactly that part's local position/rotation.
+    const originFrac = { x: BIKE_ORIGIN.x / BIKE_VIEW_SIZE, y: BIKE_ORIGIN.y / BIKE_VIEW_SIZE };
 
-    g.save();
-    g.translateCanvas(pose.x, pose.y);
-    g.rotateCanvas(pose.angle);
+    const rear = this.rearWheel ??= this.add.image(0, 0, 'pelican-wheel-deep').setDepth(10);
+    const front = this.frontWheel ??= this.add.image(0, 0, 'pelican-wheel-sky').setDepth(10);
+    rear.setPosition(pose.rearX, pose.rearY).setRotation(pose.rearAngle);
+    front.setPosition(pose.frontX, pose.frontY).setRotation(pose.frontAngle);
 
-    // Frame: ink outline with a sky-blue tube on top.
-    g.lineStyle(9, C.ink, 1);
-    this.traceFrame(g);
-    g.lineStyle(4, C.skyDeep, 1);
-    this.traceFrame(g);
+    const frame = this.bikeFrame ??= this.add.image(0, 0, 'pelican-frame')
+      .setDepth(11).setOrigin(originFrac.x, originFrac.y);
+    frame.setPosition(pose.x, pose.y).setRotation(pose.angle);
 
-    // Handlebar.
-    g.lineStyle(5, C.ink, 1);
-    g.lineBetween(34, -14, 30, -30);
-    g.lineBetween(24, -31, 36, -29);
+    // Body rides on the bike, then shifts and rolls with the lean.
+    const body = this.bikeBody ??= this.add.image(0, 0, 'pelican-body')
+      .setDepth(12).setOrigin(originFrac.x, originFrac.y);
 
-    g.save();
-    g.translateCanvas(pose.bodyLean * LEAN_SHIFT, 0);
-    g.rotateCanvas(pose.bodyLean * LEAN_ROLL);
-    const jab = Math.max(0, (this.beakUntil - performance.now()) / 180);
+    const head = this.bikeHead ??= this.add.image(0, 0, 'pelican-head')
+      .setDepth(13).setOrigin(HEAD_ORIGIN.x / HEAD_VIEW_SIZE, HEAD_ORIGIN.y / HEAD_VIEW_SIZE);
+
+    const now = performance.now();
+    const jab = Math.max(0, (this.beakUntil - now) / 180);
     const stretch = Math.sin(jab * Math.PI / 2);
-    // Tail feathers.
-    g.fillStyle(C.ink, 1);
-    g.fillTriangle(-30, -32, -62, -46, -44, -16);
-    g.fillStyle(C.snow, 1);
-    g.fillTriangle(-32, -31, -56, -42, -43, -19);
 
-    // Body outline + fill.
-    g.fillStyle(C.ink, 1);
-    g.fillEllipse(-8, -30, 64, 44);
-    g.fillStyle(C.snow, 1);
-    g.fillEllipse(-8, -30, 56, 36);
+    const cos = Math.cos(pose.angle);
+    const sin = Math.sin(pose.angle);
 
-    // Wing.
-    g.fillStyle(C.wing, 1);
-    g.fillEllipse(-11, -31, 38, 22);
-    g.lineStyle(2.5, C.ink, 0.9);
-    g.strokeEllipse(-11, -31, 38, 22);
+    // The whole upper body — body, neck and head — lives inside one lean
+    // transform: first shift along the bike's local x, then roll. Every part
+    // below has to go through it, otherwise the head detaches from the neck as
+    // soon as the player leans.
+    const lean = pose.bodyLean;
+    const leanShift = lean * LEAN_SHIFT;
+    const leanRoll = lean * LEAN_ROLL;
+    const leanCos = Math.cos(leanRoll);
+    const leanSin = Math.sin(leanRoll);
 
-    // Neck tip carries the head, beak and eye so lengthening it stays attached.
-    const tipX = NECK_TIP_X;
+    /** Map a point from leaned-body space into world space. */
+    const toWorld = (lx: number, ly: number): { x: number; y: number } => {
+      // Lean transform first: rotate, then shift along local x.
+      const sx = lx * leanCos - ly * leanSin + leanShift;
+      const sy = lx * leanSin + ly * leanCos;
+      // Then the bike transform: rotate by the frame angle around the pose.
+      return {
+        x: pose.x + sx * cos - sy * sin,
+        y: pose.y + sx * sin + sy * cos,
+      };
+    };
+
+    const bodyAt = toWorld(0, 0);
+    body.setPosition(bodyAt.x, bodyAt.y);
+    body.setRotation(pose.angle + leanRoll);
+
+    // Neck tip in leaned-body space; the jab pulls it down toward the body.
     const tipY = NECK_TIP_Y + stretch * NECK_STRETCH;
-    const headX = tipX + HEAD_OFFSET_X;
-    const headY = tipY + HEAD_OFFSET_Y;
+    const headAt = toWorld(NECK_TIP_X, tipY);
+    head.setPosition(headAt.x, headAt.y);
+    head.setRotation(pose.angle + leanRoll + stretch * 1.1);
 
-    // Neck: outline then white.
-    g.lineStyle(NECK_OUTLINE, C.ink, 1);
-    g.lineBetween(NECK_BASE_X, NECK_BASE_Y, tipX, tipY);
-    g.lineStyle(NECK_WIDTH, C.snow, 1);
-    g.lineBetween(NECK_BASE_X, NECK_BASE_Y, tipX, tipY);
+    // The neck has to follow those two moving points, so it is drawn as two
+    // lines every frame rather than baked. Two strokes are cheap; a baked neck
+    // could not stretch with the jab. Depth sits between the body and the head
+    // so the head still covers the top of the neck.
+    const base = toWorld(NECK_BASE_X, NECK_BASE_Y);
+    const neck = this.neckGfx ??= this.add.graphics().setDepth(12.5);
+    neck.clear();
+    neck.lineStyle(NECK_OUTLINE, C.ink, 1);
+    neck.lineBetween(base.x, base.y, headAt.x, headAt.y);
+    neck.lineStyle(NECK_WIDTH, C.snow, 1);
+    neck.lineBetween(base.x, base.y, headAt.x, headAt.y);
+  }
 
-    // Head.
-    g.fillStyle(C.ink, 1);
-    g.fillCircle(headX, headY, 16);
-    g.fillStyle(C.snow, 1);
-    g.fillCircle(headX, headY, 12);
+  /** Bake the static bike art into textures once per scene. */
+  private ensureBikeTextures(): void {
+    if (this.bikeTexturesReady) return;
+    this.bikeTexturesReady = true;
 
-    g.save();
-    // Follow the head, then pivot the jab around the head centre as before.
-    g.translateCanvas(headX - BEAK_HEAD_X, headY - BEAK_HEAD_Y);
-    g.translateCanvas(BEAK_PIVOT_X, BEAK_PIVOT_Y);
-    g.rotateCanvas(stretch * 1.1);
-    g.translateCanvas(-BEAK_PIVOT_X, -BEAK_PIVOT_Y);
-    // Beak with pouch.
-    g.fillStyle(C.beakDeep, 1);
-    g.fillTriangle(42, -74, 106, -62, 44, -56);
-    g.fillStyle(C.beak, 1);
-    g.fillTriangle(44, -71, 101, -62, 46, -59);
-    g.fillStyle(C.beakLight, 1);
-    g.fillTriangle(48, -62, 92, -59, 50, -50);
-    g.lineStyle(2, C.beakDeep, 0.9);
-    g.lineBetween(46, -59, 96, -61);
+    const bake = (key: string, draw: (g: Phaser.GameObjects.Graphics) => void, w: number, h: number, ox: number, oy: number) => {
+      if (this.textures.exists(key)) return;
+      const g = this.make.graphics({ x: 0, y: 0 }, false);
+      g.translateCanvas(ox, oy);
+      draw(g);
+      g.generateTexture(key, w, h);
+      g.destroy();
+    };
 
-    g.restore();
-    // Eye, offset from the head centre like the original rig.
-    g.fillStyle(C.ink, 1);
-    g.fillCircle(headX + 5, headY - 4, 2.6);
+    const S = BIKE_VIEW_SIZE;
+    const O = BIKE_ORIGIN;
 
-    // Legs to the pedals.
-    g.lineStyle(4, C.beakDeep, 1);
-    g.lineBetween(-4, -12, 0, 10);
-    g.lineBetween(6, -12, 2, 10);
+    // Frame + handlebar + saddle, drawn around the bike's own origin.
+    bake('pelican-frame', (g) => {
+      g.lineStyle(9, C.ink, 1); this.traceFrame(g);
+      g.lineStyle(4, C.skyDeep, 1); this.traceFrame(g);
+      g.lineStyle(5, C.ink, 1);
+      g.lineBetween(34, -14, 30, -30);
+      g.lineBetween(24, -31, 36, -29);
+      g.fillStyle(C.ink, 1).fillRoundedRect(-14, -12, 22, 7, 3);
+    }, S, S, O.x, O.y);
 
-    // Saddle.
-    g.fillStyle(C.ink, 1);
-    g.fillRoundedRect(-14, -12, 22, 7, 3);
+    // Pelican body: tail, torso, wing and legs, all relative to the bike. The
+    // neck is NOT baked — it has to stretch with the jab, so it is stroked live.
+    bake('pelican-body', (g) => {
+      g.fillStyle(C.ink, 1).fillTriangle(-30, -32, -62, -46, -44, -16);
+      g.fillStyle(C.snow, 1).fillTriangle(-32, -31, -56, -42, -43, -19);
+      g.fillStyle(C.ink, 1).fillEllipse(-8, -30, 64, 44);
+      g.fillStyle(C.snow, 1).fillEllipse(-8, -30, 56, 36);
+      g.fillStyle(C.wing, 1).fillEllipse(-11, -31, 38, 22);
+      g.lineStyle(2.5, C.ink, 0.9).strokeEllipse(-11, -31, 38, 22);
+      g.lineStyle(4, C.beakDeep, 1);
+      g.lineBetween(-4, -12, 0, 10);
+      g.lineBetween(6, -12, 2, 10);
+    }, S, S, O.x, O.y);
 
-    g.restore();
-    g.restore();
+    // Head, beak and eye as one sprite. Its local (0,0) is the neck tip, so the
+    // head is drawn at (HEAD_OFFSET_X, HEAD_OFFSET_Y) from that point, matching
+    // where the old vector version put it.
+    bake('pelican-head', (g) => {
+      const hx = HEAD_OFFSET_X;
+      const hy = HEAD_OFFSET_Y;
+      g.fillStyle(C.ink, 1).fillCircle(hx, hy, 16);
+      g.fillStyle(C.snow, 1).fillCircle(hx, hy, 12);
+      // Beak: authored around the head, extending to the right.
+      g.fillStyle(C.beakDeep, 1).fillTriangle(hx + 8, hy - 8, hx + 72, hy + 4, hx + 10, hy + 10);
+      g.fillStyle(C.beak, 1).fillTriangle(hx + 10, hy - 5, hx + 67, hy + 4, hx + 12, hy + 7);
+      g.fillStyle(C.beakLight, 1).fillTriangle(hx + 14, hy + 4, hx + 58, hy + 7, hx + 16, hy + 16);
+      g.lineStyle(2, C.beakDeep, 0.9).lineBetween(hx + 12, hy + 7, hx + 62, hy + 5);
+      g.fillStyle(C.ink, 1).fillCircle(hx + 5, hy - 4, 2.6);
+    }, HEAD_VIEW_SIZE, HEAD_VIEW_SIZE, HEAD_ORIGIN.x, HEAD_ORIGIN.y);
+
+    // Wheels, one per accent colour.
+    bake('pelican-wheel-deep', (g) => this.drawWheel(g, 0, 0, C.skyDeep), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
+    bake('pelican-wheel-sky', (g) => this.drawWheel(g, 0, 0, C.sky), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
   }
 
   private traceFrame(g: Phaser.GameObjects.Graphics): void {
@@ -330,11 +416,16 @@ export class GameScene extends Phaser.Scene {
     g.lineBetween(34, -14, frontX, 14); // fork
   }
 
+  /**
+   * Draw one wheel centred on (x, y), baked once and then rotated as a sprite.
+   *
+   * Spokes are spread evenly, so rotating the whole image reads as the wheel
+   * spinning — no need to redraw them per frame.
+   */
   private drawWheel(
     g: Phaser.GameObjects.Graphics,
     x: number,
     y: number,
-    angle: number,
     accent: number,
   ): void {
     g.fillStyle(C.wheel, 1);
@@ -346,7 +437,7 @@ export class GameScene extends Phaser.Scene {
 
     g.lineStyle(2, C.inkSoft, 0.55);
     for (let i = 0; i < 6; i += 1) {
-      const a = angle + (i * Math.PI) / 3;
+      const a = (i * Math.PI) / 3;
       g.lineBetween(
         x + Math.cos(a) * 6,
         y + Math.sin(a) * 6,
@@ -362,18 +453,24 @@ export class GameScene extends Phaser.Scene {
 
 }
 
-function lerpPose(a: BikeSnapshot, b: BikeSnapshot, t: number): BikePose {
+/**
+ * Interpolate between two snapshots into a reused pose object.
+ *
+ * This runs every frame, and allocating a fresh ten-field object each time put
+ * avoidable pressure on the garbage collector. The caller owns the scratch
+ * object and must consume it before the next call.
+ */
+function lerpPose(a: BikeSnapshot, b: BikeSnapshot, t: number, out: BikePose): BikePose {
   const da = Phaser.Math.Angle.Wrap(b.angle - a.angle);
-  return {
-    x: Phaser.Math.Linear(a.x, b.x, t),
-    y: Phaser.Math.Linear(a.y, b.y, t),
-    angle: a.angle + da * t,
-    bodyLean: Phaser.Math.Linear(a.lean, b.lean, t),
-    frontX: Phaser.Math.Linear(a.frontWheel.x, b.frontWheel.x, t),
-    frontY: Phaser.Math.Linear(a.frontWheel.y, b.frontWheel.y, t),
-    frontAngle: a.frontWheel.angle + Phaser.Math.Angle.Wrap(b.frontWheel.angle - a.frontWheel.angle) * t,
-    rearX: Phaser.Math.Linear(a.rearWheel.x, b.rearWheel.x, t),
-    rearY: Phaser.Math.Linear(a.rearWheel.y, b.rearWheel.y, t),
-    rearAngle: a.rearWheel.angle + Phaser.Math.Angle.Wrap(b.rearWheel.angle - a.rearWheel.angle) * t,
-  };
+  out.x = Phaser.Math.Linear(a.x, b.x, t);
+  out.y = Phaser.Math.Linear(a.y, b.y, t);
+  out.angle = a.angle + da * t;
+  out.bodyLean = Phaser.Math.Linear(a.lean, b.lean, t);
+  out.frontX = Phaser.Math.Linear(a.frontWheel.x, b.frontWheel.x, t);
+  out.frontY = Phaser.Math.Linear(a.frontWheel.y, b.frontWheel.y, t);
+  out.frontAngle = a.frontWheel.angle + Phaser.Math.Angle.Wrap(b.frontWheel.angle - a.frontWheel.angle) * t;
+  out.rearX = Phaser.Math.Linear(a.rearWheel.x, b.rearWheel.x, t);
+  out.rearY = Phaser.Math.Linear(a.rearWheel.y, b.rearWheel.y, t);
+  out.rearAngle = a.rearWheel.angle + Phaser.Math.Angle.Wrap(b.rearWheel.angle - a.rearWheel.angle) * t;
+  return out;
 }

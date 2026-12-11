@@ -12,6 +12,17 @@ import Phaser from 'phaser';
 export class SceneryLoop {
   private readonly gfx: Phaser.GameObjects.Graphics;
   private time = 0;
+  /** Accumulated milliseconds since the last repaint. */
+  private sincePaint = 0;
+
+  /**
+   * Repaint rate. Everything in here moves slowly — clouds drift at 9 px/s and
+   * the shimmer is a gentle sine — so repainting at half the display rate is
+   * visually identical while halving the per-frame draw calls. The old version
+   * rebuilt ~120 primitives every single frame, which showed up as CPU time in
+   * the vertex builder.
+   */
+  private static readonly PAINT_INTERVAL_MS = 1000 / 30;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -22,11 +33,17 @@ export class SceneryLoop {
   ) {
     this.gfx = scene.add.graphics();
     parent.add(this.gfx);
+    // Paint once immediately so the first frame is not empty.
+    this.draw();
   }
 
   update(delta: number): void {
     // Clamp so a backgrounded tab cannot jump the animation on resume.
-    this.time += Math.min(delta, 100) / 1000;
+    const dt = Math.min(delta, 100);
+    this.time += dt / 1000;
+    this.sincePaint += dt;
+    if (this.sincePaint < SceneryLoop.PAINT_INTERVAL_MS) return;
+    this.sincePaint %= SceneryLoop.PAINT_INTERVAL_MS;
     this.draw();
   }
 
