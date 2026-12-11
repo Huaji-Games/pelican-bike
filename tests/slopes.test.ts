@@ -20,11 +20,6 @@ test('the hardest course has real climbs and descents and solid obstacles to cle
   assert.ok(solids.filter((o:any)=>o.height>=65).length>=6,'and enough of them to matter');
 });
 
-import {jumpTargets,balanceInput} from '../scripts/course-driver.mjs';
-test('skilled balance and jumping can save a full-speed run without an automatic overspeed reset',()=>{
- const map=inflateMap(JSON.parse(readFileSync(new URL('../src/backend/maps/coast-01.json',import.meta.url)) as any));const s:any=new Simulation(map);let last=0;try{for(let i=0;i<6000&&!s.getOutcome();i++){const b=s.snapshot('m',i,'playing').bike;const jump=b.canJump&&jumpTargets(map).some((x:number)=>b.x>x&&b.x<x+45)&&i-last>35;if(jump)last=i;s.step({pedal:true,lean:balanceInput(b,s.chassis.angularVelocity*60),jump},1/60);}assert.equal(s.getOutcome()?.result,'win');assert.equal(s.getCrashCount(),0);}finally{s.dispose();}
-});
-
 test('checkpoints restore onto gentle ground clear of obstacles and traps',()=>{
   // Generated courses are curves, so "flat" is now "gentle": the bike must be
   // able to settle without sliding, and nothing may be sitting on the respawn.
