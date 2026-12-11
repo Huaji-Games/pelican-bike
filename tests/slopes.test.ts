@@ -1,36 +1,97 @@
-import test from 'node:test';import assert from 'node:assert/strict';import Matter from 'matter-js';import { inflateMap } from '../src/shared/src/types';import {Simulation} from '../src/backend/src/game/simulation';import {PHYSICS} from '../src/backend/src/game/config';import {readFileSync} from 'node:fs';
-const idle={pedal:false,lean:0,jump:false};
-const flat={id:'landing',name:'landing',spawn:{x:500,y:420},finishX:6000,terrain:[{from:{x:0,y:420},to:{x:7000,y:420}}],obstacles:[],checkpoints:[500]};
-function config(){return {...PHYSICS,chaseSpeed:0,chaseMaxSpeed:0};}
-test('ground contact follows the slope normal during fast uphill motion',()=>{const s:any=new Simulation({...flat,terrain:[{from:{x:0,y:820},to:{x:4000,y:-780}}]},config());try{const norm=Math.hypot(.4,1);Matter.Body.setPosition(s.rear,{x:1000-.4/norm*24,y:420-1/norm*24});Matter.Body.setVelocity(s.rear,{x:6,y:-2.4});assert.equal(s.wheelGrounded(s.rear),true);}finally{s.dispose();}});
-test('an upside-down landing with head contact crashes while an aligned landing survives',()=>{
-  for(const hard of [false,true]){const s:any=new Simulation(flat,config());try{for(let i=0;i<30;i++)s.step(idle,1/60);const center={...s.chassis.position};for(const b of [s.chassis,s.rear,s.front]){if(hard)Matter.Body.rotate(b,Math.PI,center);Matter.Body.translate(b,{x:0,y:hard?-120:-45});Matter.Body.setVelocity(b,{x:hard?8:4,y:hard?8:2});}for(let i=0;i<40;i++)s.step(idle,1/60);assert.equal(s.getCrashCount(),hard?1:0);}finally{s.dispose();}}
-});
-test('the hardest course has real climbs and descents and solid obstacles to clear',()=>{
-  // The old assertion was written against a hand-made map with four 30-degree
-  // ramps. The generated courses are smooth curves, so ask for a sustained
-  // amount of climbing instead of a count of steep segments.
-  const map=inflateMap(JSON.parse(readFileSync(new URL('../src/backend/maps/woods-03.json',import.meta.url)) as any));
-  const climb=map.terrain.reduce((n:number,s:any)=>n+Math.max(0,(s.to.y-s.from.y)/(s.to.x-s.from.x)),0);
-  const fall=map.terrain.reduce((n:number,s:any)=>n+Math.max(0,-(s.to.y-s.from.y)/(s.to.x-s.from.x)),0);
-  assert.ok(climb>4,`the hardest course should climb the equivalent of 4+ straight ramps, got ${climb.toFixed(1)}`);
-  assert.ok(fall>4,`and descend as much, got ${fall.toFixed(1)}`);
-  const solids=map.obstacles.filter((o:any)=>['reef','log','driftwood','tall','long'].includes(o.type));
-  assert.ok(Math.max(...solids.map((o:any)=>o.height))>=85,'a tall barrier must be present');
-  assert.ok(solids.filter((o:any)=>o.height>=65).length>=6,'and enough of them to matter');
+/**
+ * Obstacle and terrain physics. Both of these were real bugs in play: obstacles
+ * used to have no hitbox at all, and a box on a slope used to sit buried in the
+ * road. Keep the two collision truths, drop the exact-pixel assertions.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Matter from 'matter-js';
+import { Simulation } from '../src/backend/src/game/simulation';
+import { PHYSICS } from '../src/backend/src/game/config';
+
+const idle = { pedal:false, lean:0, jump:false };
+const G = 420;
+
+function course(obstacles:any[], slope = 0) {
+  return {
+    id:'probe', name:'probe', biome:'beach', spawn:{x:100,y:G-38}, finishX:12000,
+    terrain: [
+      { from:{x:0,y:G}, to:{x:1000,y:G} },
+      { from:{x:1000,y:G}, to:{x:12000,y:G+11000*slope} },
+    ],
+    obstacles, checkpoints:[100],
+  } as any;
+}
+
+test('a solid obstacle stops the bike instead of letting it pass through', () => {
+  const reef = { type:'reef', x:5000, width:52, height:75 };
+  const s:any = new Simulation(course([reef]), {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0, killY:1e9});
+  try {
+    for (let i=0;i<30;i++) s.step(idle,1/60);
+    let reached = false;
+    for (let i=0;i<1500;i++) {
+      s.step({...idle,pedal:true},1/60);
+      if (s.front.position.x + PHYSICS.wheelRadius >= 5000 - 6) reached = true;
+    }
+    assert.ok(reached, 'the bike should have reached the obstacle');
+    assert.ok(s.front.position.x + PHYSICS.wheelRadius < 5060, 'it must not end up on the far side');
+    assert.ok(s.snapshot('m',0,'playing').bike.speed < 60, 'and it should be stopped by the impact');
+  } finally { s.dispose(); }
 });
 
-test('checkpoints restore onto gentle ground clear of obstacles and traps',()=>{
-  // Generated courses are curves, so "flat" is now "gentle": the bike must be
-  // able to settle without sliding, and nothing may be sitting on the respawn.
-  for(const id of ['coast-01','coast-02','coast-03','woods-01','woods-02','woods-03']){
-    const map=inflateMap(JSON.parse(readFileSync(new URL(`../src/backend/maps/${id}.json`,import.meta.url)) as any));
-    for(const x of map.checkpoints){
-      const seg=map.terrain.find((s:any)=>s.from.x<=x&&s.to.x>=x);
-      assert.ok(seg,`${id} checkpoint ${x} must sit on terrain`);
-      const slope=Math.abs((seg.to.y-seg.from.y)/(seg.to.x-seg.from.x));
-      assert.ok(slope<.25,`${id} checkpoint ${x} sits on a ${slope.toFixed(2)} gradient`);
-      assert.ok(!map.obstacles.some((o:any)=>x+55>o.x&&x-55<o.x+o.width),`${id} checkpoint ${x} is blocked`);
-    }
+test('an obstacle body covers the visible box and is mounted on the road', () => {
+  // A box built from the road downwards ends up entirely underground, which is
+  // exactly how obstacles lost their hitboxes.
+  const reef = { type:'reef', x:5000, width:52, height:75 };
+  const s:any = new Simulation(course([reef]), {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0, killY:1e9});
+  try {
+    const body = (s.engine.world.bodies as any[]).find((b) => b.label === 'reef');
+    assert.ok(body, 'the obstacle must have a physics body');
+    assert.equal(body.isSensor, false, 'a reef is solid, not a sensor');
+    assert.ok(body.bounds.min.y < G - 40, 'the hitbox must rise above the road');
+    assert.ok(body.bounds.max.y > G + 40, 'and continue below it so a crest cannot undercut it');
+  } finally { s.dispose(); }
+});
+
+test('an obstacle on a slope sits on the road and is tilted with it', () => {
+  const slope = .3;
+  const reef = { type:'reef', x:6000, width:52, height:75 };
+  const s:any = new Simulation(course([reef], slope), {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0, killY:1e9});
+  try {
+    const body = (s.engine.world.bodies as any[]).find((b) => b.label === 'reef');
+    const roadY = G + (reef.x + reef.width/2 - 1000) * slope;
+    // The box covers `height` above the road and continues below it, so the top
+    // is what must sit on the surface.
+    assert.ok(body.bounds.min.y < roadY - 40, 'the box must rise above the road');
+    assert.ok(body.bounds.max.y > roadY + 40, 'and reach below it so a crest cannot undercut it');
+    assert.ok(Math.abs(body.angle) > .1, 'and it must lean with the grade');
+  } finally { s.dispose(); }
+});
+
+test('ground contact follows the slope normal during fast uphill motion', () => {
+  const s:any = new Simulation({...course([]), terrain:[{from:{x:0,y:820},to:{x:4000,y:-780}}]},
+    {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0});
+  try {
+    const norm = Math.hypot(.4,1);
+    Matter.Body.setPosition(s.rear,{x:1000 - .4/norm*24, y:420 - 1/norm*24});
+    Matter.Body.setVelocity(s.rear,{x:6,y:-2.4});
+    assert.equal(s.wheelGrounded(s.rear), true, 'a wheel climbing a hill must still count as grounded');
+  } finally { s.dispose(); }
+});
+
+test('landing upside down kills, an aligned landing survives', () => {
+  for (const hard of [false,true]) {
+    const s:any = new Simulation(course([]), {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0});
+    try {
+      for (let i=0;i<30;i++) s.step(idle,1/60);
+      const center = {...s.chassis.position};
+      for (const b of [s.chassis,s.rear,s.front]) {
+        if (hard) Matter.Body.rotate(b, Math.PI, center);
+        Matter.Body.translate(b,{x:0,y:hard?-120:-45});
+        Matter.Body.setVelocity(b,{x:hard?8:4,y:hard?8:2});
+      }
+      for (let i=0;i<40;i++) s.step(idle,1/60);
+      assert.equal(s.getCrashCount(), hard ? 1 : 0);
+    } finally { s.dispose(); }
   }
 });

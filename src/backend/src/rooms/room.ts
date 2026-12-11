@@ -280,7 +280,13 @@ export class Room {
     return index >= 0 && index + 1 < this.courses.length ? this.courses[index + 1]! : null;
   }
 
-  /** Shared teardown back to the lobby: keeps the selected course. */
+  /**
+   * Shared teardown back to the lobby: keeps the selected course.
+   *
+   * Everyone is put back to ready. Clicking "again" or "next" is the host
+   * saying the whole team wants to keep going, so making each player re-confirm
+   * readiness just adds a round of clicking between races.
+   */
   private toLobby(): void {
     this.sim?.dispose();
     this.sim = null;
@@ -290,7 +296,7 @@ export class Room {
     this.phase = 'lobby';
     this.countdown = null;
     this.resetInputs();
-    for (const m of this.members.values()) m.ready = false;
+    for (const m of this.members.values()) m.ready = m.connected && !!m.role;
     this.broadcastRoom();
   }
 

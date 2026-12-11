@@ -45,11 +45,11 @@ export class Simulation {
   private chaseX: number;
   private furthestProgress = 0;
   private crashCount = 0;
-  private checkpointX: number;
+  /** Where the bike was when it died; respawn rolls back a fixed distance. */
+  private deathX = 0;
   private jumpCooldownMs = 0;
   private jumpCount = 0;
   private tippedForMs = 0;
-  private strandedForMs = 0;
   private resetGuardMs = 0;
   /** Time left of the frozen "you died" beat before the respawn. */
   private holdMs = 0;
@@ -61,8 +61,6 @@ export class Simulation {
   private detached = false;
   private driveSpeed = 0;
   private bodyLean = 0;
-  private jumpLocked = false;
-  private leftGroundSinceJump = false;
   private outcome: MatchOutcome | null = null;
   /** Pursuer pace for this course, derived once from the map difficulty. */
   private readonly chaseBase: number;
@@ -115,7 +113,7 @@ export class Simulation {
       axle(config.wheelBase / 2, this.front),
     ]);
 
-    this.checkpointX = startX;
+    this.deathX = startX;
     this.chaseX = startX - config.chaseStartGap;
   }
 
@@ -152,10 +150,6 @@ export class Simulation {
       return;
     }
 
-    if (this.jumpLocked) {
-      if (!grounded) this.leftGroundSinceJump = true;
-      if (grounded && this.leftGroundSinceJump && this.jumpCooldownMs === 0) this.jumpLocked = false;
-    }
     this.updateBodyLean(input.lean, grounded, dt);
     if (this.resetGuardMs === 0) {
       this.applyDrive(input.pedal, dt);
@@ -196,38 +190,17 @@ export class Simulation {
     } else {
       this.tippedForMs = 0;
     }
-    // A rigid chassis can wedge on top of a solid obstacle that is shorter than
-    // the bike is long: both wheels dangle and nothing the players press can
-    // free it. Treat a long, motionless hover as a fall so the team respawns at
-    // the checkpoint instead of being stuck until the pursuer arrives.
-    if (!grounded && this.speed() < this.config.strandingSpeed) {
-      this.strandedForMs += ms;
-    } else {
-      this.strandedForMs = 0;
-    }
     if (
       this.resetGuardMs === 0 &&
-      (this.tippedForMs > this.config.crashDelayMs ||
-        this.strandedForMs > this.config.strandedMs ||
-        this.chassis.position.y > this.config.killY)
+      (this.tippedForMs > this.config.crashDelayMs || this.chassis.position.y > this.config.killY)
     ) {
-      this.crash(
-        this.chassis.position.y > this.config.killY
-          ? 'fall'
-          : this.strandedForMs > this.config.strandedMs
-            ? 'fall'
-            : 'overturn',
-      );
+      this.crash(this.chassis.position.y > this.config.killY ? 'fall' : 'overturn');
     }
 
     const headX=this.chassis.position.x+Math.cos(this.chassis.angle)*34+Math.sin(this.chassis.angle)*66;
     const headY=this.chassis.position.y+Math.sin(this.chassis.angle)*34-Math.cos(this.chassis.angle)*66;
     const headGround=this.groundAt(headX);
     if(this.resetGuardMs===0 && headGround!==null && headY+12>headGround && Math.abs(normalizeAngle(this.chassis.angle-this.supportAngle()))>.7) this.crash('head_impact');
-
-    for (const cp of this.map.checkpoints) {
-      if (this.chassis.position.x >= cp) this.checkpointX = Math.max(this.checkpointX, cp);
-    }
 
     const chaseSpeed = this.chaseBase + (this.chasePeak - this.chaseBase) * this.furthestProgress;
     this.chaseX += chaseSpeed * dt;
@@ -392,20 +365,23 @@ export class Simulation {
       }
       hazard.touching=touching;
     }
-    // Spikes and bombs are not a slow-down, they are lethal. The test uses the
-    // wheel bottoms against the body's own bounds, so it behaves the same
-    // whether the obstacle stands on flat road or leans with a slope.
+    // Spikes and bombs are lethal, but only on actual contact. The check uses
+    // the wheel bottom against the obstacle's top edge: the wheel has to be at
+    // or below the crest before it counts. The old test allowed a 6px margin
+    // *above* the crest, which killed the bike while it was still in the air
+    // over the spikes — it looked like dying before touching anything.
     if (this.resetGuardMs > 0) return;
     const wheelBottom = (w: Matter.Body) => w.position.y + this.config.wheelRadius;
     for (const killer of this.killers) {
       // A bomb that already went off must not fire again on the way through.
       if (killer.obstacle.type === 'bomb' && this.detached) continue;
       const bounds = killer.body.bounds;
-      const inX = (x: number) =>
-        x > bounds.min.x - this.config.wheelRadius && x < bounds.max.x + this.config.wheelRadius;
+      // Horizontal reach is the footprint only; no extra wheel radius, which
+      // used to trigger while the bike was still approaching.
+      const inX = (x: number) => x > bounds.min.x && x < bounds.max.x;
       const low = Math.min(wheelBottom(this.rear), wheelBottom(this.front));
-      const onTop = low > bounds.min.y - 6;
-      if (!(inX(this.rear.position.x) || inX(this.front.position.x)) || !onTop) continue;
+      const touching = low >= bounds.min.y;
+      if (!(inX(this.rear.position.x) || inX(this.front.position.x)) || !touching) continue;
       if (killer.obstacle.type === 'bomb') this.detonate(killer.obstacle);
       else this.crash('spikes');
       return;
@@ -551,47 +527,58 @@ export class Simulation {
     return nearest;
   }
 
+  /** How much of the launch the current posture and support allow. */
   private jumpEfficiency(): number {
-    const relative=Math.abs(normalizeAngle(this.chassis.angle-this.supportAngle()));
-    if(relative>1.1 || !this.beakContact()) return 0;
-    return clamp(1-Math.max(0,relative-Math.PI/12)/.95,.25,1);
+    const relative = Math.abs(normalizeAngle(this.chassis.angle - this.supportAngle()));
+    if (relative > 1.1) return 0;
+    return clamp(1 - Math.max(0, relative - Math.PI / 12) / .95, .25, 1);
   }
 
+  /**
+   * Jump readiness is a plain cooldown, not a ground-contact check.
+   *
+   * The old version required a wheel on the ground and a beak contact with the
+   * terrain, which meant a bike wedged on top of an obstacle — body resting on
+   * it, both wheels hanging — could never jump and was stuck forever. A beak
+   * thrust is also believable in the air: the pelican is kicking off whatever is
+   * below it, and the cooldown already stops spamming.
+   */
   private jumpStatus(): JumpStatus {
     if (this.resetGuardMs > 0) return 'resetting';
     if (this.jumpCooldownMs > 0) return 'cooldown';
-    if (!this.isGrounded() || this.jumpLocked) return 'airborne';
-    if (!this.beakContact() || this.jumpEfficiency() === 0) return 'no_support';
     return 'ready';
   }
 
   private tryBeakJump(dt: number): void {
-    const hit=this.beakContact();
-    if(!hit) return;
-    const efficiency=this.jumpEfficiency();
-    const direction={x:hit.normal.x*.5,y:-Math.sqrt(1-(hit.normal.x*.5)**2)};
+    const hit = this.beakContact();
+    // Off the ground there is no beak contact to push off, so the jump leans on
+    // the bike's own heading instead of failing outright.
+    const efficiency = hit ? this.jumpEfficiency() : .55;
+    // Launch mostly straight up, tilted along the surface when there is one.
+    const tilt = hit ? hit.normal.x * .5 : 0;
+    const direction = { x: tilt, y: -Math.sqrt(Math.max(0, 1 - tilt * tilt)) };
     // Posture trades height for reach. Upright keeps the full hop, a leaning
     // body costs lift: that is how a tall barrier (stand tall) and a long one
     // (commit forward, accept the flatter arc) ask for opposite answers.
     const lift = 1 - Math.abs(this.bodyLean) * this.config.jumpLeanHeightLoss;
-    const magnitude=this.assemblyMass()*this.config.jumpVelocity*60*efficiency*lift/(dt*1e6);
-    // The flexible neck transfers support to the front of the frame. Limiting
-    // this lever prevents an unavoidable full backflip on every jump.
-    const lever=this.config.jumpLever;
-    const point={x:this.chassis.position.x+Math.cos(this.chassis.angle)*lever,y:this.chassis.position.y+Math.sin(this.chassis.angle)*lever};
-    Body.applyForce(this.chassis,point,{x:direction.x*magnitude,y:direction.y*magnitude});
+    const magnitude = this.assemblyMass() * this.config.jumpVelocity * 60 * efficiency * lift / (dt * 1e6);
+    // Push through the neck so the nose flicks up, exactly as before.
+    const lever = this.config.jumpLever;
+    const point = {
+      x: this.chassis.position.x + Math.cos(this.chassis.angle) * lever,
+      y: this.chassis.position.y + Math.sin(this.chassis.angle) * lever,
+    };
+    Body.applyForce(this.chassis, point, { x: direction.x * magnitude, y: direction.y * magnitude });
     // The body player steers the launch: forward lean carries the pelican
     // forward as well as up, backward lean pushes it back.
-    const lateral=this.bodyLean*this.config.jumpLeanSpeed*efficiency;
-    if(Math.abs(lateral)>.01){
-      for(const body of [this.chassis,this.rear,this.front]){
-        Body.setVelocity(body,{x:body.velocity.x+lateral,y:body.velocity.y});
+    const lateral = this.bodyLean * this.config.jumpLeanSpeed * efficiency;
+    if (Math.abs(lateral) > .01) {
+      for (const body of [this.chassis, this.rear, this.front]) {
+        Body.setVelocity(body, { x: body.velocity.x + lateral, y: body.velocity.y });
       }
     }
     this.jumpCount++;
-    this.jumpCooldownMs=this.config.jumpCooldownMs;
-    this.jumpLocked=true;
-    this.leftGroundSinceJump=false;
+    this.jumpCooldownMs = this.config.jumpCooldownMs;
   }
 
   /**
@@ -602,8 +589,8 @@ export class Simulation {
   private crash(reason: NonNullable<Simulation['lastCrashReason']> = 'overturn'): void {
     this.lastCrashReason = reason;
     this.crashCount += 1;
+    this.deathX = this.chassis.position.x;
     this.tippedForMs = 0;
-    this.strandedForMs = 0;
     this.holdMs = this.config.deathHoldMs;
     this.resetGuardMs = this.config.deathHoldMs;
     this.jumpCooldownMs = 0;
@@ -611,8 +598,6 @@ export class Simulation {
     this.hazardUntil = 0;
     for(const hazard of this.hazards) hazard.touching=false;
     this.driveSpeed = 0;
-    this.jumpLocked = false;
-    this.leftGroundSinceJump = false;
     // Freeze the wreck in place. The hold is judged by the clock, not by the
     // physics, but stopping the bodies keeps the corpse from sliding away while
     // the camera is supposed to be showing it.
@@ -622,9 +607,18 @@ export class Simulation {
     }
   }
 
-  /** Snap the assembly back to the last checkpoint after the death hold. */
+  /**
+   * Put the bike back on the road after a death.
+   *
+   * There are no checkpoints any more: the bike reappears a fixed distance back
+   * from where it died, on the nearest piece of road. Checkpoints meant a death
+   * could silently skip a long stretch of the course, and a fixed rollback keeps
+   * every death costing roughly the same amount of progress.
+   */
   private respawn(): void {
-    const x = this.checkpointX;
+    const diedAt = this.deathX;
+    const targetX = Math.max(this.map.spawn.x, diedAt - this.config.respawnBackoff);
+    const x = this.nearestRoadX(targetX);
     const ground = this.groundAt(x) ?? this.map.spawn.y;
     const y = ground - this.config.wheelRadius - this.config.wheelOffsetY;
     const half = this.config.wheelBase / 2;
@@ -660,6 +654,22 @@ export class Simulation {
       return s.from.y + t * (s.to.y - s.from.y);
     }
     return null;
+  }
+
+  /**
+   * Nudge x onto the nearest piece of solid road.
+   *
+   * Respawning rolls back a fixed distance, which can land inside a cliff gap.
+   * Walking outward from the target until terrain is found keeps the respawn on
+   * something rideable instead of dropping the bike into a hole.
+   */
+  private nearestRoadX(x: number): number {
+    if (this.groundAt(x) !== null) return x;
+    for (let step = 10; step <= 400; step += 10) {
+      if (this.groundAt(x - step) !== null) return x - step;
+      if (this.groundAt(x + step) !== null) return x + step;
+    }
+    return this.map.spawn.x;
   }
 
   private speed(): number {

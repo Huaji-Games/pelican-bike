@@ -35,8 +35,13 @@
   const chaser = $derived(chaserAppearance($courseMap?.biome ?? 'beach').label);
   const jumpLabel = $derived.by(() => {
     if (!bike) return '等待开始';
-    const labels = {ready:'可以戳地 · 效率 '+Math.round(bike.jumpEfficiency*100)+'%',airborne:'腾空中 · 落地后再跳',cooldown:'冷却 '+(bike.jumpCooldownMs/1000).toFixed(1)+'s',no_support:'嘴够不到地面 · 调整姿态',resetting:'正在恢复'};
-    return labels[bike.jumpStatus];
+    // Jumping is now a plain cooldown, so only two states matter to the player.
+    const labels = {
+      ready: '可以戳地',
+      cooldown: `冷却 ${(bike.jumpCooldownMs / 1000).toFixed(1)}s`,
+      resetting: '正在恢复',
+    } as Record<string, string>;
+    return labels[bike.jumpStatus] ?? '可以戳地';
   });
 
   const role = $derived<Role | ''>($me?.role ?? '');
@@ -163,7 +168,7 @@
           </div>
         {/if}
 
-        <div class="status-pill">{chaser}距离 {Math.round(chaseGap)} 米</div>
+        <div class="status-pill">{chaser}距离 {Math.round(chaseGap / 200)} 米</div>
         {#if bike?.hazardImpact}
           <div class="status-pill">{bike.hazardImpact==='tide'?'海浪冲击 · 车速下降，保持平衡':'荆棘缠轮 · 车速下降，下次起跳越过'}</div>
         {/if}

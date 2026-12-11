@@ -59,10 +59,6 @@ export interface PhysicsConfig {
   beakReach: number;
   crashAngle: number;
   crashDelayMs: number;
-  /** How long the bike may sit with neither wheel on the ground and no forward
-   *  motion before it counts as stranded. The chassis is a rigid box, so it can
-   *  come to rest on top of a solid obstacle too tall to roll off, with both
-   *  wheels hanging in the air; nothing in the controls can free it. */
   /** Blast impulse from a clipped bomb: horizontal kick and upward lift, in
    *  px per physics step. Big enough that the throw reads as a real explosion. */
   bombBlastSpeed: number;
@@ -70,11 +66,13 @@ export interface PhysicsConfig {
   /** How long the explosion flight lasts before the bike is declared dead and
    *  snaps back. During this window normal crash checks are suspended. */
   bombBlastMs: number;
-  /** How long the wreck is frozen on screen before the bike respawns at the
-   *  checkpoint. Long enough to read what killed you, short enough not to drag. */
+  /** How long the wreck is frozen on screen before the bike respawns. Long
+   *  enough to read what killed you, short enough not to drag. */
   deathHoldMs: number;
-  strandedMs: number;
-  strandingSpeed: number;
+  /** How far back up the course the bike reappears after a death. Every death
+   *  costs the same slice of progress, which is fairer than sparse checkpoints
+   *  that could skip whole sections of a course. */
+  respawnBackoff: number;
   killY: number;
   chaseSpeed: number;
   chaseMaxSpeed: number;
@@ -91,8 +89,8 @@ export const PHYSICS: PhysicsConfig = {
   chassisWidth: 74,
   chassisHeight: 16,
   wheelOffsetY: 14,
-  accel: 260,
-  driveResponseAccel: 720,
+  accel: 320,
+  driveResponseAccel: 900,
   groundLeanAccel: 18,
   leanSlewRate: 2.4,
   leanSlopeDrift: 1.15,
@@ -105,25 +103,27 @@ export const PHYSICS: PhysicsConfig = {
   jumpLever: 14,
   jumpLeanSpeed: 3.5,
   jumpLeanHeightLoss: .28,
-  maxSpeed: 420,
-  downhillAccel: 220,
-  downhillMaxSpeed: 560,
-  // Level ground must bleed off a release in a couple of seconds, but gravity on
-  // a real descent (220 * sin) still has to beat it or the bike would brake
-  // itself to a stop on every downhill.
-  coastDrag: 230,
+  // The feet player is purely an accelerator now: the cap exists only to keep
+  // the physics stable, not to throttle the fun. Downhill can go faster still.
+  maxSpeed: 640,
+  downhillAccel: 320,
+  downhillMaxSpeed: 860,
+  // Level ground must bleed off a release quickly now that the top speed is
+  // high, so the drag is much stronger than the grade. Downhill the drag fades
+  // out as the slope steepens (see applyDrive), otherwise a coasting bike would
+  // brake itself to a stop on every descent instead of picking up speed.
+  coastDrag: 380,
   rollbackMaxSpeed: 150,
   jumpVelocity: 8,
   jumpCooldownMs: 350,
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,
-  bombBlastSpeed: 14,
+  bombBlastSpeed: 18,
   bombBlastLift: 9,
   bombBlastMs: 700,
   deathHoldMs: 1000,
-  strandedMs: 900,
-  strandingSpeed: 40,
+  respawnBackoff: 600,
   killY: 1000,
   /** Pursuit pace. The bike cruises near 410 and can reach 560 downhill, so this
    *  is deliberately slower — it has to lose ground on a clean run — but fast
