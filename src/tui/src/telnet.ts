@@ -35,13 +35,46 @@ export function startTuiServer({ port, host, lang = 'zh' }: TuiServerOptions): T
   const riders = new Map<net.Socket, Rider>();
   const worldSeed = (Date.now() ^ Math.imul(process.pid, 0x9e3779b1)) >>> 0;
   let nextRider = 0;
-  const server = net.createServer((socket) => {
+  const accept = (socket: net.Socket): void => {
     nextRider += 1;
     handleConnection(socket, sockets, riders, lang, worldSeed, nextRider);
-  });
+  };
+  const server = net.createServer(accept);
+  const extraServers: net.Server[] = [];
 
   server.listen(port, host, () => {
     console.log(`[tui] listening on ${host}:${port}`);
+    const bound = server.address();
+    const boundPort = typeof bound === 'object' && bound ? bound.port : port;
+    // Binding 0.0.0.0 (or 127.0.0.1) is IPv4-only. Some clients resolve
+    // `localhost` to ::1 and get connection refused, which looks like "the
+    // second player can't join". Add a matching IPv6 socket on the same port,
+    // but never fail startup when this host has IPv6 disabled.
+    const companion =
+      host === '0.0.0.0'
+        ? { host: '::', ipv6Only: true, label: '[::]' }
+        : host === '127.0.0.1'
+          ? { host: '::1', ipv6Only: false, label: '[::1]' }
+          : null;
+    if (companion) {
+      const extra = net.createServer(accept);
+      extra.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EADDRNOTAVAIL' && error.code !== 'EAFNOSUPPORT') {
+          console.log(`[tui] ${companion.label} listener unavailable: ${error.message}`);
+        }
+      });
+      extra.listen(
+        {
+          port: boundPort,
+          host: companion.host,
+          ...(companion.ipv6Only ? { ipv6Only: true } : {}),
+        },
+        () => {
+          console.log(`[tui] listening on ${companion.label}:${boundPort}`);
+        },
+      );
+      extraServers.push(extra);
+    }
   });
 
   return {
@@ -58,6 +91,7 @@ export function startTuiServer({ port, host, lang = 'zh' }: TuiServerOptions): T
       sockets.clear();
       riders.clear();
       server.close();
+      for (const extra of extraServers) extra.close();
     },
   };
 }
@@ -77,6 +111,8 @@ function handleConnection(
 
   sockets.add(socket);
   socket.setNoDelay(true);
+  // Reap half-open peers instead of holding their slot forever.
+  socket.setKeepAlive(true, 20_000);
 
   // Ask the client for character-at-a-time input and no local echo.
   socket.write(Buffer.from([255, 251, 1, 255, 251, 3])); // IAC WILL ECHO, IAC WILL SGA
@@ -89,6 +125,7 @@ function handleConnection(
   };
   riders.set(socket, rider);
   const game = rider.game;
+  console.log(`[tui] ${rider.label} joined (${riders.size} riding)`);
   let previous: string[] = [];
   let lastInput = Date.now();
   let lastTick = performance.now();
@@ -115,6 +152,7 @@ function handleConnection(
     if (timer) clearInterval(timer);
     sockets.delete(socket);
     riders.delete(socket);
+    console.log(`[tui] rider left (${riders.size} riding)`);
   };
 
   const quit = (): void => {
@@ -146,10 +184,10 @@ function handleConnection(
     const text = stripTelnet(chunk)
       .toString('latin1')
       // Map cursor keys to the same letters before the character loop.
-      .replace(/\x1b\[A|\x1bOA|\x1b\[1A/g, 'w')
-      .replace(/\x1b\[B|\x1bOB|\x1b\[1B|\x1b\[2B|\x1b\[1;2B/g, 's')
-      .replace(/\x1b\[C|\x1bOC|\x1b\[1C/g, 'd')
-      .replace(/\x1b\[D|\x1bOD|\x1b\[1D/g, 'a');
+      .replace(/\x1b\[A|\x1bOA|\x1b\[1A|\x1b\[1;[25]A/g, 'w')
+      .replace(/\x1b\[B|\x1bOB|\x1b\[1B|\x1b\[2B|\x1b\[1;[25]B/g, 's')
+      .replace(/\x1b\[C|\x1bOC|\x1b\[1C|\x1b\[1;[25]C/g, 'd')
+      .replace(/\x1b\[D|\x1bOD|\x1b\[1D|\x1b\[1;[25]D/g, 'a');
 
     for (const key of text) {
       if (key === 'q' || key === 'Q' || key === '\x03') {
@@ -172,6 +210,11 @@ function handleConnection(
         previous = [];
         continue;
       }
+      if (key === 'm' || key === 'M') {
+        game.press('mode');
+        previous = [];
+        continue;
+      }
       if (key === '1') {
         game.press('choose1');
         continue;
@@ -188,8 +231,6 @@ function handleConnection(
         key === ' ' ||
         key === 'w' ||
         key === 'W' ||
-        key === 'k' ||
-        key === 'K' ||
         key === '\r' ||
         key === '\n'
       ) {
@@ -200,8 +241,11 @@ function handleConnection(
         game.press('boost');
         continue;
       }
-      if (key === 's' || key === 'S' || key === 'j' || key === 'J') {
+      if (key === 's' || key === 'S') {
         game.press('tuck');
+      }
+      if (key === 'a' || key === 'A') {
+        game.press('brake');
       }
     }
   });

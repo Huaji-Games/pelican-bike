@@ -250,6 +250,85 @@ test('diving switches to the dive pose and resets on landing', () => {
   assert.equal(game.state().diving, false);
 });
 
+test('mode selection cycles from infinite through fixed distances', () => {
+  const game = new Game(14, { calm: true, lang: 'en' });
+  assert.equal(game.state().mode, 'infinite');
+  assert.equal(game.state().target, 0);
+  assert.match(game.render().join('\n'), /MODE {2}∞/);
+
+  game.press('mode');
+  assert.equal(game.state().mode, 'fixed');
+  assert.equal(game.state().target, 300);
+  assert.match(game.render().join('\n'), /MODE {2}300 m/);
+
+  game.press('mode');
+  assert.equal(game.state().target, 600);
+  game.press('mode');
+  assert.equal(game.state().target, 1000);
+  game.press('mode');
+  assert.equal(game.state().mode, 'infinite');
+  assert.equal(game.state().target, 0);
+
+  // The choice is frozen once the ride starts.
+  game.press('mode');
+  game.press('jump');
+  const target = game.state().target;
+  game.press('mode');
+  assert.equal(game.state().target, target);
+});
+
+test('fixed mode ends with a finish at the chosen distance', () => {
+  const game = new Game(15, { calm: true, lang: 'en', mode: 'fixed', targetMeters: 300 });
+  assert.equal(game.state().mode, 'fixed');
+  assert.equal(game.state().target, 300);
+  game.press('jump');
+
+  let guard = 0;
+  let sawFinishBanner = false;
+  while (game.state().phase !== 'over' && guard < 60 * 240) {
+    if (game.state().phase === 'blessing') game.press('choose1');
+    game.tick(1 / 60);
+    if (game.state().distance > 280 && game.state().distance < 300) {
+      sawFinishBanner ||= game.render().join('\n').includes('F=');
+    }
+    guard += 1;
+  }
+
+  const end = game.state();
+  assert.equal(end.phase, 'over');
+  assert.equal(end.cause, 'finish');
+  assert.equal(end.distance, 300, `finished at ${end.distance}m`);
+  assert.ok(sawFinishBanner, 'the finish line should appear before the ride ends');
+  const frame = game.render().join('\n');
+  assert.match(frame, /FINISHED/);
+  assert.match(frame, /0300m\/0300m/);
+  for (const row of game.render()) assert.equal(displayWidth(row), COLS);
+
+  // Changing the next race's mode must not rewrite the finished result.
+  game.press('mode');
+  assert.equal(game.state().target, 600);
+  assert.equal(game.state().distance, 300);
+  const frozen = game.render().join('\n');
+  assert.match(frozen, /0300m\/0300m/);
+  assert.doesNotMatch(frozen, /0600m\/0600m/);
+});
+
+test('braking scrubs speed for a short window', () => {
+  const game = new Game(16, { calm: true });
+  game.press('jump');
+  for (let i = 0; i < 180; i += 1) game.tick(1 / 60);
+  const before = game.state();
+
+  game.press('brake');
+  assert.equal(game.state().braking, true);
+  game.tick(0.1);
+  const braking = game.state();
+  assert.ok(braking.speed < before.speed, 'braking should scrub speed');
+
+  for (let i = 0; i < 60; i += 1) game.tick(1 / 60);
+  assert.equal(game.state().braking, false, 'the brake should release by itself');
+});
+
 test('the same seed replays the same calm course', () => {
   const a = new Game(6, { calm: true });
   const b = new Game(6, { calm: true });

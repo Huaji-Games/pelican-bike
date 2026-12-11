@@ -30,7 +30,7 @@ import {
   type Biome,
   type HazardKind,
 } from './content';
-import { copyFor, frenzyLine, languageLine, type Lang } from './i18n';
+import { copyFor, frenzyLine, languageLine, modeLine, type Lang } from './i18n';
 import { Canvas, charWidth, displayWidth } from './screen';
 import {
   GROUND_BASE,
@@ -50,7 +50,7 @@ const FOOTER = ROWS - 1;
 const PLAYER_X = 10;
 const PLAYER_CENTER = PLAYER_X + Math.floor(HERO_W / 2);
 const BIOME_SPAN = 1700;
-const RELIC_SPAN = 780;
+const RELIC_SPAN = 900;
 const CRUISE = 27;
 const MAX_SPEED = 62;
 const GRAVITY = 72;
@@ -62,10 +62,17 @@ let highScore = 0;
 let bestDistance = 0;
 
 export type Phase = 'ready' | 'running' | 'blessing' | 'over';
+export type RideMode = 'infinite' | 'fixed';
+
+/** Fixed-distance finishes offered by pressing M on the READY panel. */
+export const FIXED_TARGETS = [300, 600, 1000] as const;
+
 export type Action =
   | 'jump'
   | 'boost'
   | 'tuck'
+  | 'brake'
+  | 'mode'
   | 'restart'
   | 'choose1'
   | 'choose2'
@@ -120,6 +127,10 @@ export interface GameOptions {
   lang?: Lang;
   /** Keep the same hazard/fish course after a restart, for shared races. */
   sharedSeed?: boolean;
+  /** `fixed` ends the ride at `targetMeters`; defaults to the endless mode. */
+  mode?: RideMode;
+  /** Finish distance for fixed mode; ignored in infinite mode. */
+  targetMeters?: number;
 }
 
 /** Another live rider, pushed in by the telnet room every frame. */
@@ -135,6 +146,8 @@ export interface PeerSnapshot {
 export interface GameState {
   phase: Phase;
   lang: Lang;
+  mode: RideMode;
+  target: number;
   cause: string;
   distance: number;
   score: number;
@@ -151,6 +164,7 @@ export interface GameState {
   offers: BlessingId[];
   airborne: boolean;
   diving: boolean;
+  braking: boolean;
   drafting: boolean;
   peers: number;
   y: number;
@@ -169,6 +183,8 @@ export class Game {
   private phase: Phase = 'ready';
   private colour = true;
   private lang: Lang;
+  private mode: RideMode;
+  private target: number;
   private time = 0;
   private scroll = 0;
   private speed = CRUISE;
@@ -178,6 +194,7 @@ export class Game {
   private jumpsLeft = 1;
   private tuck = 0;
   private diveFx = 0;
+  private brakeTimer = 0;
   private stamina = 100;
   private boostPad = 0;
   private invuln = 0;
@@ -195,6 +212,10 @@ export class Game {
   private bubbleTimer = 0;
   private overAt = 0;
   private cause = '';
+  /** The run that just ended, frozen so cycling modes on the OVER panel cannot rewrite it. */
+  private runMode: RideMode = 'infinite';
+  private runTarget = 0;
+  private finishMeters = 0;
 
   private hazards: Hazard[] = [];
   private fishes: Fish[] = [];
@@ -217,14 +238,16 @@ export class Game {
   private glide = 0;
   private feast = 0;
   private undertow = 0;
-  private boostCost = 22;
-  private regen = 7;
+  private boostCost = 26;
+  private regen = 5.5;
 
   constructor(seed = Date.now() % 0xffffffff, options: GameOptions = {}) {
     this.seed = seed >>> 0;
     this.calm = options.calm === true;
     this.lang = options.lang === 'en' ? 'en' : 'zh';
     this.sharedSeed = options.sharedSeed === true;
+    this.mode = options.mode === 'fixed' ? 'fixed' : 'infinite';
+    this.target = this.mode === 'fixed' ? normalizeTarget(options.targetMeters) : 0;
     this.rng = mulberry32(this.seed);
     this.fxRng = mulberry32((this.seed ^ 0x9e3779b9) >>> 0);
     this.y = groundHeight(PLAYER_CENTER) ?? GROUND_BASE;
@@ -257,6 +280,9 @@ export class Game {
         this.lang = this.lang === 'zh' ? 'en' : 'zh';
         this.toastState = null;
         return;
+      case 'mode':
+        this.cycleMode();
+        return;
       case 'restart':
         this.start();
         return;
@@ -277,6 +303,9 @@ export class Game {
           this.vy += 10;
           this.puff(PLAYER_X + 2, this.y - 2, 5, ['v', '|', '\\'], UI.spark, 1.6);
         }
+        return;
+      case 'brake':
+        if (this.phase === 'running') this.brake();
         return;
       case 'choose1':
         this.choose(0);
@@ -308,12 +337,31 @@ export class Game {
     this.updateRunning(step);
   }
 
+  private cycleMode(): void {
+    if (this.phase === 'running' || this.phase === 'blessing') return;
+    if (this.mode === 'infinite') {
+      this.mode = 'fixed';
+      this.target = FIXED_TARGETS[0];
+    } else {
+      const index = FIXED_TARGETS.indexOf(this.target as (typeof FIXED_TARGETS)[number]);
+      if (index < 0 || index === FIXED_TARGETS.length - 1) {
+        this.mode = 'infinite';
+        this.target = 0;
+      } else {
+        this.target = FIXED_TARGETS[index + 1]!;
+      }
+    }
+    this.toastState = null;
+  }
+
   state(): GameState {
     return {
       phase: this.phase,
       lang: this.lang,
+      mode: this.mode,
+      target: this.target,
       cause: this.cause,
-      distance: this.meters,
+      distance: this.cause === 'finish' ? this.finishMeters : this.meters,
       score: Math.floor(this.score),
       fish: this.fish,
       combo: this.combo,
@@ -328,6 +376,7 @@ export class Game {
       offers: this.offers.map((offer) => offer.id),
       airborne: this.airborne,
       diving: this.tuck > 0 && this.airborne,
+      braking: this.brakeTimer > 0,
       drafting: this.drafting > 0,
       peers: this.peers.length,
       y: this.y,
@@ -355,6 +404,9 @@ export class Game {
       : mulberry32((this.seed + this.runCount * 0x85ebca6b) >>> 0);
     this.fxRng = mulberry32((this.seed ^ (this.runCount * 0x9e3779b9)) >>> 0);
     this.phase = 'running';
+    this.runMode = this.mode;
+    this.runTarget = this.mode === 'fixed' ? this.target : 0;
+    this.finishMeters = 0;
     this.scroll = 0;
     this.speed = CRUISE;
     this.y = groundHeight(PLAYER_CENTER) ?? GROUND_BASE;
@@ -363,6 +415,7 @@ export class Game {
     this.jumpsLeft = 1;
     this.tuck = 0;
     this.diveFx = 0;
+    this.brakeTimer = 0;
     this.stamina = 100;
     this.boostPad = 0;
     this.invuln = 1.1;
@@ -398,8 +451,8 @@ export class Game {
     this.glide = 0;
     this.feast = 0;
     this.undertow = 0;
-    this.boostCost = 22;
-    this.regen = 7;
+    this.boostCost = 26;
+    this.regen = 5.5;
   }
 
   private attract(step: number): void {
@@ -413,6 +466,7 @@ export class Game {
   private updateRunning(step: number): void {
     this.invuln = Math.max(0, this.invuln - step);
     this.tuck = Math.max(0, this.tuck - step);
+    this.brakeTimer = Math.max(0, this.brakeTimer - step);
     this.stumble = Math.max(0, this.stumble - step);
     this.boostPad *= Math.exp(-1.9 * step);
     if (this.stumble <= 0) this.stamina = Math.min(100, this.stamina + this.regen * step);
@@ -426,22 +480,28 @@ export class Game {
     const wx = this.scroll + PLAYER_CENTER;
     const ground = groundHeight(wx);
     const slope = groundSlope(wx);
+    const braking = this.brakeTimer > 0;
     const target =
       this.stumble > 0
         ? 9
         : Math.min(
             MAX_SPEED,
-            (CRUISE + Math.min(16, this.meters * 0.004) + this.combo * 0.35) * this.speedMult +
+            (CRUISE + Math.min(14, this.meters * 0.0035) + this.combo * 0.35) * this.speedMult +
               this.boostPad +
-              this.drafting * 7 +
+              this.drafting * 6 +
               slope * 11,
-          );
+          ) * (braking ? 0.55 : 1);
     this.speed += (target - this.speed) * Math.min(1, step * 2.6);
-    this.speed = Math.max(12, this.speed);
+    this.speed = Math.max(10, this.speed);
     this.scroll += this.speed * step;
 
     this.score +=
       step * (6 + this.speed * 0.3) * (1 + this.combo * 0.04) * this.scoreMult;
+
+    if (this.mode === 'fixed' && this.scroll + PLAYER_CENTER >= this.target / METERS_PER_UNIT) {
+      this.finish();
+      return;
+    }
 
     this.updateVertical(step, ground);
     if (this.phase !== 'running') return;
@@ -461,8 +521,8 @@ export class Game {
     }
 
     if (!this.calm) {
-      const rate = 0.7 + this.meters / 1600 - this.undertow * 0.35;
-      const relief = Math.max(0, this.speed - 30) * 0.055 + (this.boostPad > 0.4 ? 0.7 : 0);
+      const rate = 0.9 + this.meters / 1400 - this.undertow * 0.5;
+      const relief = Math.max(0, this.speed - 32) * 0.042 + (this.boostPad > 0.4 ? 0.45 : 0);
       this.tideX += (rate - relief) * step;
       if (this.tideX >= PLAYER_X - 1) {
         this.crash('surge');
@@ -544,15 +604,17 @@ export class Game {
     this.y = groundHeight(safe) ?? GROUND_BASE;
     this.vy = 0;
     this.airborne = false;
-    this.speed = 12;
+    this.speed = 10;
     this.stumble = 0.9;
     this.invuln = Math.max(this.invuln, 1.6);
     this.combo = 0;
     this.comboTimer = 0;
     this.hits += 1;
-    this.stamina = Math.max(0, this.stamina - 14);
+    this.stamina = Math.max(0, this.stamina - 16);
     this.score = Math.max(0, this.score - 30);
-    this.tideX = Math.min(PLAYER_X - 6, this.tideX + 8);
+    // Close in hard, but don't clip through the rider; the surge still has to
+    // take the last few units on the next ticks.
+    this.raiseTide(7);
     this.puff(PLAYER_X + 3, this.y, 14, ['~', 'o', '.'], UI.waterFoam, 3.4);
     this.toast(copyFor(this.lang).splash, UI.waterFoam, 1.1);
   }
@@ -574,10 +636,17 @@ export class Game {
       return;
     }
     this.stamina -= this.boostCost;
-    this.boostPad = Math.min(19, this.boostPad + 9);
-    this.tideX = Math.max(-40, this.tideX - 1.2);
+    this.boostPad = Math.min(17, this.boostPad + 7);
+    this.tideX = Math.max(-40, this.tideX - 0.8);
     this.score += 2 * this.scoreMult;
     this.puff(PLAYER_X - 1, this.y - 2, 8, ['-', '~', '='], UI.boost, 4.4);
+  }
+
+  /** A short tap on A/← scrubs speed to line up a landing or dodge a gull. */
+  private brake(): void {
+    if (this.stumble > 0) return;
+    this.brakeTimer = 0.55;
+    this.puff(PLAYER_X + 1, this.y, 3, ['-', '.'], UI.dust, 1.2);
   }
 
   private updateTideBubbles(step: number): void {
@@ -653,10 +722,10 @@ export class Game {
         }
       }
 
-      const pressure = Math.min(8, this.meters * 0.006);
+      const pressure = Math.min(9, this.meters * 0.0065);
       const jumpDistance = this.speed * 0.85;
       this.spawnCursor =
-        at + Math.max(34, jumpDistance * (1.45 + this.rng() * 0.5) - pressure);
+        at + Math.max(32, jumpDistance * (1.32 + this.rng() * 0.5) - pressure);
     }
   }
 
@@ -688,9 +757,9 @@ export class Game {
       this.combo += fish.golden ? 2 : 1 + this.feast;
       this.maxCombo = Math.max(this.maxCombo, this.combo);
       this.comboTimer = 4.2;
-      this.stamina = Math.min(100, this.stamina + 6);
+      this.stamina = Math.min(100, this.stamina + 5);
       this.score += (16 + this.combo * 2) * (fish.golden ? 2 : 1) * this.scoreMult;
-      this.tideX = Math.max(-40, this.tideX - (fish.golden ? 0.15 : 0.05));
+      this.tideX = Math.max(-40, this.tideX - (fish.golden ? 0.12 : 0.03));
       this.puff(fishX, fishY, fish.golden ? 8 : 4, ['*', '+', "'"], fish.golden ? UI.golden : UI.fish, 2.4);
       if (this.combo > 0 && this.combo % 10 === 0) {
         this.toast(frenzyLine(this.lang, this.combo), UI.gold, 1.4);
@@ -749,10 +818,10 @@ export class Game {
     this.invuln = Math.max(this.invuln, 1.3);
     this.combo = 0;
     this.comboTimer = 0;
-    this.speed = Math.max(8, this.speed * (bomb ? 0.7 : sharp ? 0.25 : gull ? 0.72 : 0.5));
-    this.stamina = Math.max(0, this.stamina - (bomb ? 20 : 12));
-    this.score = Math.max(0, this.score - 40 * this.scoreMult);
-    this.tideX = Math.min(PLAYER_X - 6, this.tideX + (bomb ? 9 : gull ? 3 : 6));
+    this.speed = Math.max(7, this.speed * (bomb ? 0.62 : sharp ? 0.2 : gull ? 0.66 : 0.42));
+    this.stamina = Math.max(0, this.stamina - (bomb ? 22 : 14));
+    this.score = Math.max(0, this.score - 50 * this.scoreMult);
+    this.raiseTide(bomb ? 8 : gull ? 3 : 5);
     if (!gull) {
       this.airborne = true;
       this.vy = Math.min(this.vy, bomb ? -26 : -16);
@@ -905,13 +974,32 @@ export class Game {
         this.undertow += 1;
         break;
       case 'adrenaline':
-        this.boostCost = Math.max(10, Math.round(this.boostCost * 0.8));
-        this.regen += 4;
+        this.boostCost = Math.max(12, Math.round(this.boostCost * 0.84));
+        this.regen += 3;
         break;
       case 'pelicanomics':
         this.scoreMult += 0.25;
         break;
     }
+  }
+
+  /** Push the surge forward without ever teleporting it onto the rider. */
+  private raiseTide(delta: number): void {
+    this.tideX = Math.max(this.tideX, Math.min(PLAYER_X - 4.6, this.tideX + delta));
+  }
+
+  private finish(): void {
+    if (this.phase !== 'running') return;
+    this.phase = 'over';
+    this.cause = 'finish';
+    this.finishMeters = this.runTarget;
+    this.overAt = this.time;
+    this.combo = 0;
+    this.boostPad = 0;
+    this.toastState = null;
+    highScore = Math.max(highScore, Math.floor(this.score));
+    bestDistance = Math.max(bestDistance, this.runTarget);
+    this.confetti(PLAYER_X + 3, this.y - 5, UI.gold, 24);
   }
 
   private crash(cause: string): void {
@@ -1000,6 +1088,7 @@ export class Game {
     this.drawSky(canvas, biome);
     this.drawBackdrop(canvas, biome);
     this.drawGround(canvas, biome);
+    this.drawFinish(canvas);
     this.drawPeers(canvas);
     this.drawTide(canvas);
     this.drawFish(canvas, biome);
@@ -1186,6 +1275,28 @@ export class Game {
     }
   }
 
+  /** A gold-and-grey checker banner marks the fixed-distance finish line. */
+  private drawFinish(canvas: Canvas): void {
+    const mode = this.phase === 'over' ? this.runMode : this.mode;
+    const target = this.phase === 'over' ? this.runTarget : this.target;
+    if (mode !== 'fixed') return;
+    const finishWx = target / METERS_PER_UNIT;
+    const x = Math.round(finishWx - this.scroll);
+    if (x < -2 || x > COLS + 2) return;
+    const ground = Math.round(groundHeight(finishWx) ?? GROUND_BASE);
+    for (let row = VIEW_TOP + 1; row < ground; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
+        canvas.put(
+          x + col,
+          row,
+          (row + col) % 2 === 0 ? '#' : ':',
+          (row + col) % 2 === 0 ? UI.gold : UI.dim,
+        );
+      }
+    }
+    if (x >= 0 && x + 2 < COLS) canvas.text(x, VIEW_TOP, 'F=', UI.gold);
+  }
+
   /** Other players are dim ghosts, so the local rider always reads first. */
   private drawPeers(canvas: Canvas): void {
     for (const peer of this.peers) {
@@ -1247,31 +1358,34 @@ export class Game {
     }
   }
 
+  /** Fixed races show progress toward the line; the OVER panel keeps the finished run. */
+  private distanceLabel(): string {
+    if (this.phase === 'over') {
+      if (this.runMode !== 'fixed') return distanceText(this.meters);
+      const shown = this.cause === 'finish' ? this.finishMeters : Math.min(this.meters, this.runTarget);
+      return `${distanceText(shown)}/${distanceText(this.runTarget)}`;
+    }
+    if (this.mode !== 'fixed') return distanceText(this.meters);
+    return `${distanceText(Math.min(this.meters, this.target))}/${distanceText(this.target)}`;
+  }
+
   private drawHud(canvas: Canvas, biome: Biome): void {
     const copy = copyFor(this.lang);
     canvas.fillRect(0, 0, COLS, 2, ' ', undefined, UI.bg);
 
     let cursor = 1;
-    canvas.text(cursor, 0, copy.hudScore, UI.dim, UI.bg);
-    cursor += displayWidth(copy.hudScore) + 1;
-    canvas.text(cursor, 0, scoreText(Math.floor(this.score)), UI.label, UI.bg);
-    cursor += 9;
-    canvas.text(cursor, 0, copy.hudBest, UI.dim, UI.bg);
-    cursor += displayWidth(copy.hudBest) + 1;
-    canvas.text(cursor, 0, scoreText(Math.max(highScore, Math.floor(this.score))), UI.label, UI.bg);
-    cursor += 9;
-    canvas.text(cursor, 0, copy.hudDist, UI.dim, UI.bg);
-    cursor += displayWidth(copy.hudDist) + 1;
-    canvas.text(cursor, 0, distanceText(this.meters), UI.label, UI.bg);
-    cursor += 8;
+    const field = (label: string, value: string, valueStyle: string = UI.label): void => {
+      canvas.text(cursor, 0, label, UI.dim, UI.bg);
+      cursor += displayWidth(label) + 1;
+      canvas.text(cursor, 0, value, valueStyle, UI.bg);
+      cursor += displayWidth(value) + 2;
+    };
+    field(copy.hudScore, scoreText(Math.floor(this.score)));
+    field(copy.hudBest, scoreText(Math.max(highScore, Math.floor(this.score))));
+    field(copy.hudDist, this.distanceLabel());
+    field('', `x${Math.max(0, this.combo)}`, this.combo >= 5 ? UI.gold : UI.text);
+    if (this.peers.length > 0) field(copy.hudRiders, String(this.peers.length + 1), UI.text);
 
-    const multiplier = Math.max(0, this.combo);
-    const comboText = `x${multiplier}`;
-    canvas.text(cursor, 0, comboText, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
-    cursor += displayWidth(comboText) + 2;
-    if (this.peers.length > 0) {
-      canvas.text(cursor, 0, `${copy.hudRiders} ${this.peers.length + 1}`, UI.dim, UI.bg);
-    }
     const biomeLabel = biomeName(biome, this.lang);
     canvas.text(COLS - displayWidth(biomeLabel) - 1, 0, biomeLabel, biome.accent, UI.bg);
 
@@ -1361,16 +1475,18 @@ export class Game {
   private drawReady(canvas: Canvas): void {
     const copy = copyFor(this.lang);
     const width = 44;
-    const height = 11;
+    const height = 12;
     const x = Math.floor((COLS - width) / 2);
     const y = 5;
     this.panel(canvas, x, y, width, height, UI.border, UI.panel);
     canvas.text(x + 3, y + 2, "PELICAN'T RIDE", UI.accent, UI.panel);
     canvas.text(x + 3, y + 3, copy.readySub, UI.gold, UI.panel);
+    canvas.text(x + 3, y + 4, modeLine(this.lang, this.mode, this.target), UI.label, UI.panel);
     canvas.text(x + 3, y + 5, copy.readyStart, UI.good, UI.panel);
     canvas.text(x + 3, y + 6, languageLine(this.lang), UI.label, UI.panel);
     canvas.text(x + 3, y + 8, copy.readyControls, UI.dim, UI.panel);
-    canvas.text(x + 3, y + 9, copy.readyKeys, UI.dim, UI.panel);
+    canvas.text(x + 3, y + 9, copy.readyDive, UI.dim, UI.panel);
+    canvas.text(x + 3, y + 10, copy.readyKeys, UI.dim, UI.panel);
   }
 
   private drawBlessing(canvas: Canvas): void {
@@ -1401,20 +1517,23 @@ export class Game {
 
   private drawOver(canvas: Canvas): void {
     const copy = copyFor(this.lang);
+    const won = this.cause === 'finish';
     const width = 42;
     const height = 10;
     const x = Math.floor((COLS - width) / 2);
     const y = 6;
     const centerIn = (text: string): number =>
       x + Math.max(1, Math.floor((width - displayWidth(text)) / 2));
-    this.panel(canvas, x, y, width, height, UI.borderHot, UI.panel);
-    canvas.text(centerIn(copy.overTitle), y + 2, copy.overTitle, UI.warn, UI.panel);
-    const cause = truncate(this.cause === 'surge' ? copy.overCause : this.cause, width - 4);
+    this.panel(canvas, x, y, width, height, won ? UI.good : UI.borderHot, UI.panel);
+    const title = won ? copy.finishTitle : copy.overTitle;
+    canvas.text(centerIn(title), y + 2, title, won ? UI.good : UI.warn, UI.panel);
+    const causeText = won ? copy.finishCause : this.cause === 'surge' ? copy.overCause : this.cause;
+    const cause = truncate(causeText, width - 4);
     canvas.text(centerIn(cause), y + 3, cause, UI.text, UI.panel);
     canvas.text(
       x + 3,
       y + 5,
-      `${copy.statDist} ${distanceText(this.meters)} / ${copy.statScore} ${scoreText(Math.floor(this.score))}`,
+      `${copy.statDist} ${this.distanceLabel()} / ${copy.statScore} ${scoreText(Math.floor(this.score))}`,
       UI.label,
       UI.panel,
     );
@@ -1447,6 +1566,12 @@ export class Game {
 
 function pad(value: number, width: number): string {
   return String(Math.max(0, Math.floor(value))).padStart(width, '0');
+}
+
+function normalizeTarget(value: number | undefined): number {
+  const meters = Math.round(value ?? FIXED_TARGETS[0]);
+  if (!Number.isFinite(meters)) return FIXED_TARGETS[0];
+  return Math.max(100, Math.min(100_000, meters));
 }
 
 function scoreText(value: number): string {

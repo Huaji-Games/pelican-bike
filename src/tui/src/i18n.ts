@@ -8,7 +8,10 @@ export interface Copy {
   readonly languageName: string;
   readonly readySub: string;
   readonly readyStart: string;
+  readonly readyMode: string;
+  readonly readyUnit: string;
   readonly readyControls: string;
+  readonly readyDive: string;
   readonly readyKeys: string;
   readonly hudScore: string;
   readonly hudBest: string;
@@ -21,6 +24,8 @@ export interface Copy {
   readonly pickRelic: string;
   readonly overTitle: string;
   readonly overCause: string;
+  readonly finishTitle: string;
+  readonly finishCause: string;
   readonly statDist: string;
   readonly statScore: string;
   readonly statFish: string;
@@ -49,8 +54,11 @@ export const COPY: Record<Lang, Copy> = {
     languageName: 'ENGLISH',
     readySub: 'INFINITE FLOW',
     readyStart: 'PRESS SPACE TO START',
-    readyControls: 'SPACE jump / D boost / S or ↓ dive',
-    readyKeys: 'L language / C colour / Q quit',
+    readyMode: 'MODE',
+    readyUnit: 'm',
+    readyControls: 'SPACE jump / D boost',
+    readyDive: 'S or ↓ dive / A or ← brake',
+    readyKeys: 'M mode / L lang / C colour / Q quit',
     hudScore: 'SCORE',
     hudBest: 'BEST',
     hudDist: 'DIST',
@@ -62,6 +70,8 @@ export const COPY: Record<Lang, Copy> = {
     pickRelic: 'PICK A RELIC',
     overTitle: 'WIPEOUT',
     overCause: 'caught by the surge',
+    finishTitle: 'FINISHED',
+    finishCause: 'finish line crossed',
     statDist: 'DIST',
     statScore: 'SCORE',
     statFish: 'FISH',
@@ -78,18 +88,21 @@ export const COPY: Record<Lang, Copy> = {
     bump: 'BUMP',
     golden: 'GOLDEN',
     draft: 'DRAFT',
-    footerReady: 'SPACE start / L lang / C colour / Q quit',
-    footerRunning: 'SPACE jump / D boost / S or ↓ dive / L lang / Q quit',
+    footerReady: 'SPACE start / M mode / L lang / C colour / Q quit',
+    footerRunning: 'SPACE jump / D boost / S/↓ dive / A/← brake / L lang / Q quit',
     footerBlessing: '1 / 2 / 3 choose',
-    footerOver: 'SPACE retry / L lang / Q quit',
+    footerOver: 'SPACE retry / M mode / L lang / Q quit',
     exit: 'Thanks for riding!',
   },
   zh: {
     languageName: '中文',
     readySub: '无限流',
     readyStart: '按空格开始',
-    readyControls: '空格 跳跃 / D 加速 / S 或 ↓ 俯冲',
-    readyKeys: 'L 语言 / C 颜色 / Q 退出',
+    readyMode: '模式',
+    readyUnit: '米',
+    readyControls: '空格 跳跃 / D 加速',
+    readyDive: 'S 或 ↓ 俯冲 / A 或 ← 减速',
+    readyKeys: 'M 模式 / L 语言 / C 颜色 / Q 退出',
     hudScore: '分数',
     hudBest: '最佳',
     hudDist: '距离',
@@ -101,6 +114,8 @@ export const COPY: Record<Lang, Copy> = {
     pickRelic: '选一个遗物',
     overTitle: '翻车',
     overCause: '被浪头追上',
+    finishTitle: '完赛',
+    finishCause: '冲过终点线',
     statDist: '距离',
     statScore: '分数',
     statFish: '鱼',
@@ -117,10 +132,10 @@ export const COPY: Record<Lang, Copy> = {
     bump: '碰撞',
     golden: '金鱼',
     draft: '跟车',
-    footerReady: '空格 开始 / L 语言 / C 颜色 / Q 退出',
-    footerRunning: '空格 跳跃 / D 加速 / S 或 ↓ 俯冲 / L 语言 / Q 退出',
+    footerReady: '空格 开始 / M 模式 / L 语言 / C 颜色 / Q 退出',
+    footerRunning: '空格 跳跃 / D 加速 / S/↓ 俯冲 / A/← 减速 / L 语言 / Q 退出',
     footerBlessing: '1 / 2 / 3 选择',
-    footerOver: '空格 重来 / L 语言 / Q 退出',
+    footerOver: '空格 重来 / M 模式 / L 语言 / Q 退出',
     exit: '感谢骑行！',
   },
 };
@@ -135,4 +150,11 @@ export function languageLine(lang: Lang): string {
 
 export function frenzyLine(lang: Lang, combo: number): string {
   return lang === 'zh' ? `连击 x${combo}` : `FRENZY x${combo}`;
+}
+
+/** The READY panel mode row, e.g. `MODE  ∞` or `模式  300 米`. */
+export function modeLine(lang: Lang, mode: 'infinite' | 'fixed', target: number): string {
+  const copy = COPY[lang];
+  const value = mode === 'fixed' ? `${target} ${copy.readyUnit}` : '∞';
+  return `${copy.readyMode}  ${value}`;
 }

@@ -23,6 +23,69 @@ test('result stats use authoritative jumpCount even when the beak pulse is not s
   } finally { sim.dispose(); }
 });
 
+test('the telnet room accepts a second rider and frees the slot when one leaves', async () => {
+  const tui = startTuiServer({ port: 0, host: '127.0.0.1', lang: 'en' });
+  await once(tui.server, 'listening');
+  const address = tui.server.address();
+  assert.ok(address && typeof address !== 'string');
+
+  interface Client {
+    socket: net.Socket;
+    read: () => string;
+  }
+  const open = async (): Promise<Client> => {
+    const socket = net.connect(address.port, '127.0.0.1');
+    let data = '';
+    socket.setEncoding('latin1');
+    socket.on('data', (chunk) => { data += chunk; });
+    socket.on('error', () => undefined);
+    await once(socket, 'connect');
+    return { socket, read: () => data };
+  };
+  const waitFor = async (client: Client, needle: string, ms = 4000): Promise<void> => {
+    const deadline = Date.now() + ms;
+    while (!client.read().includes(needle)) {
+      if (Date.now() > deadline) throw new Error(`socket never received ${needle}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
+  const a = await open();
+  const b = await open();
+  try {
+    await waitFor(a, "PELICAN'T RIDE");
+    await waitFor(b, "PELICAN'T RIDE");
+    a.socket.write(' ');
+    b.socket.write(' ');
+    await waitFor(a, 'SURGE');
+    await waitFor(b, 'SURGE');
+    await waitFor(b, 'RIDERS', 3000);
+
+    // The survivor keeps receiving frames after the first rider drops.
+    const before = b.read().length;
+    a.socket.destroy();
+    const deadline = Date.now() + 3000;
+    while (b.read().length === before && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(b.read().length > before, 'the surviving rider must keep receiving frames');
+
+    // A third rider can still join, proving the slot was released.
+    const c = await open();
+    try {
+      await waitFor(c, "PELICAN'T RIDE");
+    } finally {
+      c.socket.destroy();
+    }
+  } finally {
+    a.socket.destroy();
+    b.socket.destroy();
+    const closed = once(tui.server, 'close');
+    tui.close();
+    await closed;
+  }
+});
+
 test('the terminal runner starts, jumps, and restarts with an 80 by 24 frame', () => {
   const game = new Game(1, { lang: 'en' });
   assert.match(game.render().join('\n'), /PRESS SPACE TO START/);
