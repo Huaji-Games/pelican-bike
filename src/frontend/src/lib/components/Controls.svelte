@@ -21,6 +21,18 @@
   const held = new Set<InputAction>();
   let heldView = $state<InputAction[]>([]);
 
+  /**
+   * Keys the player is physically holding, tracked separately from `held`.
+   *
+   * The input effect is rebuilt whenever `disabled` flips - which happens every
+   * time a race ends and again when the next one starts. A rebuild must not be
+   * treated as the player letting go: the browser fires keydown once per press,
+   * so clearing `held` on rebuild left the next race with a key that was
+   * physically down but invisible to the game, and the bike ignored input until
+   * the player released and pressed again.
+   */
+  const physicallyDown = new Set<InputAction>();
+
   function sync(): void {
     heldView = [...held];
   }
@@ -38,14 +50,22 @@
     sync();
   }
 
+  /** A genuine release: blur or pointer loss. Never used for effect cleanup. */
   function releaseAll(): void {
+    physicallyDown.clear();
     for (const action of [...held]) release(action);
   }
 
   function down(event: PointerEvent, action: InputAction): void {
     event.preventDefault();
     (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
+    physicallyDown.add(action);
     press(action);
+  }
+
+  function up(action: InputAction): void {
+    physicallyDown.delete(action);
+    release(action);
   }
 
   $effect(() => {
@@ -53,17 +73,24 @@
     const activeRole = role;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!available) return;
       const action = resolveRoleKey(activeRole, event.code, event.key);
       if (!action) return;
+      // Record the physical key before the availability check: a press that
+      // lands while the race is paused still needs to be remembered, so it can
+      // be reported once the match goes live again.
+      if (!event.repeat) physicallyDown.add(action);
+      if (!available) return;
       event.preventDefault();
-      if (event.repeat || !available) return;
+      if (event.repeat) return;
       press(action);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (!available) return;
       const action = resolveRoleKey(activeRole, event.code, event.key);
       if (!action) return;
+      // Always forget the physical key, even while disabled: the player really
+      // did let go, and remembering it would start the next race phantom-held.
+      physicallyDown.delete(action);
+      if (!available) return;
       event.preventDefault();
       release(action);
     };
@@ -74,12 +101,23 @@
     window.addEventListener('blur', releaseAll);
     document.addEventListener('visibilitychange', releaseAll);
 
+    // The effect just (re)started. Re-report anything still physically held so
+    // a rebuild does not strand the player with keys the game cannot see.
+    if (available) {
+      for (const action of physicallyDown) {
+        if (held.has(action)) continue;
+        held.add(action);
+        onAction(action, true);
+      }
+      sync();
+    }
+
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', releaseAll);
-      releaseAll();
+      // No releaseAll() here on purpose: a rebuild is not a release.
     };
   });
 
@@ -102,9 +140,9 @@
       disabled={disabled}
       class="control-btn{heldView.includes('pedal') ? ' held' : ''}"
       onpointerdown={(event) => down(event, 'pedal')}
-      onpointerup={() => release('pedal')}
-      onpointercancel={() => release('pedal')}
-      onlostpointercapture={() => release('pedal')}
+      onpointerup={() => up('pedal')}
+      onpointercancel={() => up('pedal')}
+      onlostpointercapture={() => up('pedal')}
       oncontextmenu={(event) => event.preventDefault()}
     >
       踩踏
@@ -119,9 +157,9 @@
     <button
       class="control-btn{heldView.includes('leanLeft') ? ' held' : ''}"
       onpointerdown={(event) => down(event, 'leanLeft')}
-      onpointerup={() => release('leanLeft')}
-      onpointercancel={() => release('leanLeft')}
-      onlostpointercapture={() => release('leanLeft')}
+      onpointerup={() => up('leanLeft')}
+      onpointercancel={() => up('leanLeft')}
+      onlostpointercapture={() => up('leanLeft')}
       oncontextmenu={(event) => event.preventDefault()}
     >
       后仰
@@ -133,9 +171,9 @@
     <button
       class="control-btn{heldView.includes('leanRight') ? ' held' : ''}"
       onpointerdown={(event) => down(event, 'leanRight')}
-      onpointerup={() => release('leanRight')}
-      onpointercancel={() => release('leanRight')}
-      onlostpointercapture={() => release('leanRight')}
+      onpointerup={() => up('leanRight')}
+      onpointercancel={() => up('leanRight')}
+      onlostpointercapture={() => up('leanRight')}
       oncontextmenu={(event) => event.preventDefault()}
     >
       前倾
@@ -150,9 +188,9 @@
     <button
       class="control-btn{heldView.includes('jump') ? ' held' : ''}"
       onpointerdown={(event) => down(event, 'jump')}
-      onpointerup={() => release('jump')}
-      onpointercancel={() => release('jump')}
-      onlostpointercapture={() => release('jump')}
+      onpointerup={() => up('jump')}
+      onpointercancel={() => up('jump')}
+      onlostpointercapture={() => up('jump')}
       oncontextmenu={(event) => event.preventDefault()}
     >
       戳地跳
