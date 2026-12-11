@@ -4,7 +4,7 @@
  * run can be replayed from its seed and tests never depend on wall time.
  */
 
-export const VIEW_TOP = 3;
+export const VIEW_TOP = 2;
 export const HORIZON = 11;
 export const GROUND_BASE = 16;
 export const MIN_GROUND = 14;

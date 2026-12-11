@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, COLS, ROWS } from '../src/tui/src/game';
+import { gapAt } from '../src/tui/src/world';
 
 const stripAnsi = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, '');
 
@@ -93,18 +94,69 @@ test('boosting spends stamina and buys distance from the tide', () => {
   assert.ok(after.tide < before.tide, 'boost pushes the tide back');
 });
 
-test('an unattended ride always ends with a cause', () => {
-  const game = new Game(5);
+test('an obstacle costs speed and lets the surge gain, but does not end the run', () => {
+  const game = new Game(8) as any;
+  game.press('jump');
+  for (let i = 0; i < 90; i += 1) game.tick(1 / 60);
+  const before = game.state();
+
+  game.hazards = [
+    {
+      kind: 'spikes',
+      wx: game.scroll + 12,
+      w: 6,
+      h: 2,
+      art: ['/\\/\\/\\', '^^^^^^'],
+      alt: 0,
+      drift: 0,
+      bob: 0,
+      dead: false,
+      passed: false,
+    },
+  ];
+  game.tick(1 / 60);
+  const after = game.state();
+  assert.equal(after.phase, 'running', 'hazards must not end the ride');
+  assert.equal(after.hits, 1);
+  assert.ok(after.speed < before.speed, 'a hit should bleed speed');
+  assert.ok(after.tide > before.tide, 'the surge should close in after a hit');
+});
+
+test('a fall into a chasm remounts on the far side instead of ending the run', () => {
+  const game = new Game(9, { calm: true }) as any;
+  game.press('jump');
+  for (let i = 0; i < 120; i += 1) game.tick(1 / 60);
+  game.nextRelic = Number.MAX_SAFE_INTEGER;
+
+  let gap = null;
+  for (let n = 0; n < 6000 && gap === null; n += 7) gap = gapAt(game.scroll + n);
+  assert.ok(gap, 'the generated course needs at least one chasm');
+  game.scroll = gap.start + Math.floor(gap.width / 2) - 15;
+  game.y = ROWS + 3;
+  game.airborne = true;
+  game.vy = 4;
+  game.speed = 8;
+
+  for (let i = 0; i < 240; i += 1) game.tick(1 / 60);
+  const after = game.state();
+  assert.equal(after.phase, 'running');
+  assert.ok(after.hits >= 1, 'falling should count as a hit');
+  assert.equal(after.airborne, false, 'the rider should be back on the road');
+});
+
+test('a rider who never touches the controls is eventually caught by the surge', () => {
+  const game = new Game(10);
   game.press('jump');
   let guard = 0;
-  while (game.state().phase === 'running' && guard < 60 * 240) {
+  while (game.state().phase !== 'over' && guard < 60 * 400) {
+    if (game.state().phase === 'blessing') game.press('choose1');
     game.tick(1 / 30);
     guard += 1;
   }
   const end = game.state();
   assert.equal(end.phase, 'over');
+  assert.match(end.cause, /surge/);
   assert.ok(end.distance > 0);
-  assert.ok(end.cause.length > 0);
 });
 
 test('the same seed replays the same calm course', () => {

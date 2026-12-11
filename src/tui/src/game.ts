@@ -11,14 +11,12 @@ import {
   BLESSINGS,
   DECOR_ART,
   HAZARD_ART,
-  HAZARD_NAMES,
   HERO_H,
   HERO_W,
   PELICAN_AIR,
   PELICAN_PEDAL,
   PELICAN_RIDE,
   PELICAN_WIPEOUT,
-  RELIC_TAGS,
   UI,
   WIDE_HAZARD_ART,
   type BlessingDef,
@@ -120,6 +118,7 @@ export interface GameState {
   fish: number;
   combo: number;
   maxCombo: number;
+  hits: number;
   tide: number;
   speed: number;
   stamina: number;
@@ -153,11 +152,13 @@ export class Game {
   private stamina = 100;
   private boostPad = 0;
   private invuln = 0;
+  private stumble = 0;
   private combo = 0;
   private comboTimer = 0;
   private maxCombo = 0;
   private fish = 0;
   private score = 0;
+  private hits = 0;
   private tideX = TIDE_START;
   private spawnCursor = COLS;
   private nextRelic = RELIC_SPAN;
@@ -216,7 +217,7 @@ export class Game {
         if (this.phase === 'running') this.boost();
         return;
       case 'tuck':
-        if (this.phase === 'running' && this.airborne) {
+        if (this.phase === 'running' && this.airborne && this.stumble <= 0) {
           this.tuck = 0.28;
           this.vy += 9;
           this.puff(PLAYER_X + 2, this.y - 2, 4, ['v', '|'], UI.spark, 1.4);
@@ -261,6 +262,7 @@ export class Game {
       fish: this.fish,
       combo: this.combo,
       maxCombo: this.maxCombo,
+      hits: this.hits,
       tide: this.tideX,
       speed: this.speed,
       stamina: this.stamina,
@@ -302,11 +304,13 @@ export class Game {
     this.stamina = 100;
     this.boostPad = 0;
     this.invuln = 1.1;
+    this.stumble = 0;
     this.combo = 0;
     this.comboTimer = 0;
     this.maxCombo = 0;
     this.fish = 0;
     this.score = 0;
+    this.hits = 0;
     this.tideX = TIDE_START;
     this.hazards = [];
     this.fishes = [];
@@ -330,7 +334,6 @@ export class Game {
     this.undertow = 0;
     this.boostCost = 22;
     this.regen = 7;
-    this.toast(`${BIOMES[0]!.name} / ${BIOMES[0]!.tagline}`, UI.accent, 2.4);
   }
 
   private attract(step: number): void {
@@ -344,18 +347,22 @@ export class Game {
   private updateRunning(step: number): void {
     this.invuln = Math.max(0, this.invuln - step);
     this.tuck = Math.max(0, this.tuck - step);
+    this.stumble = Math.max(0, this.stumble - step);
     this.boostPad *= Math.exp(-1.9 * step);
-    this.stamina = Math.min(100, this.stamina + this.regen * step);
+    if (this.stumble <= 0) this.stamina = Math.min(100, this.stamina + this.regen * step);
 
     const wx = this.scroll + PLAYER_CENTER;
     const ground = groundHeight(wx);
     const slope = groundSlope(wx);
-    const target = Math.min(
-      MAX_SPEED,
-      (CRUISE + Math.min(16, this.meters * 0.004) + this.combo * 0.35) * this.speedMult +
-        this.boostPad +
-        slope * 11,
-    );
+    const target =
+      this.stumble > 0
+        ? 9
+        : Math.min(
+            MAX_SPEED,
+            (CRUISE + Math.min(16, this.meters * 0.004) + this.combo * 0.35) * this.speedMult +
+              this.boostPad +
+              slope * 11,
+          );
     this.speed += (target - this.speed) * Math.min(1, step * 2.6);
     this.speed = Math.max(12, this.speed);
     this.scroll += this.speed * step;
@@ -382,7 +389,7 @@ export class Game {
       const relief = Math.max(0, this.speed - 30) * 0.055 + (this.boostPad > 0.4 ? 0.7 : 0);
       this.tideX += (rate - relief) * step;
       if (this.tideX >= PLAYER_X - 1) {
-        this.crash('the tide caught you');
+        this.crash('caught by the surge');
         return;
       }
       this.updateTideBubbles(step);
@@ -397,8 +404,8 @@ export class Game {
     if (index !== this.biomeIndex) {
       this.biomeIndex = index;
       const biome = BIOMES[index]!;
-      this.toast(`${biome.name} / ${biome.tagline}`, biome.accent, 2.6);
-      this.confetti(PLAYER_X + 4, this.y - 3, biome.accent, 10);
+      this.toast(biome.name, biome.accent, 1.6);
+      this.confetti(PLAYER_X + 4, this.y - 3, biome.accent, 8);
     }
   }
 
@@ -431,11 +438,49 @@ export class Game {
       return;
     }
 
-    if (this.y > ROWS + 3) this.crash('the abyss had other plans');
+    if (this.y > ROWS + 3) this.splash();
+  }
+
+  /** Fall into a chasm: remount on the far side instead of ending. */
+  private splash(): void {
+    const wx = Math.floor(this.scroll + PLAYER_CENTER);
+    let safe = -1;
+    for (let ahead = 2; ahead < 240; ahead += 1) {
+      const probe = wx + ahead;
+      if (groundHeight(probe) !== null && groundHeight(probe + 2) !== null) {
+        safe = probe;
+        break;
+      }
+    }
+    if (safe < 0) {
+      for (let back = 0; back < 240; back += 1) {
+        const probe = wx - back;
+        if (groundHeight(probe) !== null && groundHeight(probe - 2) !== null) {
+          safe = probe;
+          break;
+        }
+      }
+    }
+    if (safe < 0) safe = wx;
+    this.scroll = Math.max(0, safe - PLAYER_CENTER);
+    this.y = groundHeight(safe) ?? GROUND_BASE;
+    this.vy = 0;
+    this.airborne = false;
+    this.speed = 12;
+    this.stumble = 0.9;
+    this.invuln = Math.max(this.invuln, 1.6);
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.hits += 1;
+    this.stamina = Math.max(0, this.stamina - 14);
+    this.score = Math.max(0, this.score - 30);
+    this.tideX = Math.min(PLAYER_X - 6, this.tideX + 8);
+    this.puff(PLAYER_X + 3, this.y, 14, ['~', 'o', '.'], UI.waterFoam, 3.4);
+    this.toast('SPLASH', UI.waterFoam, 1.1);
   }
 
   private jump(): void {
-    if (this.jumpsLeft <= 0) return;
+    if (this.stumble > 0 || this.jumpsLeft <= 0) return;
     const first = !this.airborne;
     this.jumpsLeft -= 1;
     this.airborne = true;
@@ -445,8 +490,9 @@ export class Game {
   }
 
   private boost(): void {
+    if (this.stumble > 0) return;
     if (this.stamina < this.boostCost) {
-      this.toast('NO STAMINA / EAT A FISH', UI.warn, 0.8);
+      this.toast('TIRED', UI.warn, 0.7);
       return;
     }
     this.stamina -= this.boostCost;
@@ -569,9 +615,9 @@ export class Game {
       this.tideX = Math.max(-40, this.tideX - (fish.golden ? 0.15 : 0.05));
       this.puff(fishX, fishY, fish.golden ? 8 : 4, ['*', '+', "'"], fish.golden ? UI.golden : UI.fish, 2.4);
       if (this.combo > 0 && this.combo % 10 === 0) {
-        this.toast(`FISH FRENZY / COMBO x${this.combo}`, UI.gold, 1.8);
+        this.toast(`FRENZY x${this.combo}`, UI.gold, 1.4);
       } else if (fish.golden) {
-        this.toast('GOLDEN FISH / +3 FISH +2 COMBO', UI.gold, 1.8);
+        this.toast('GOLDEN', UI.gold, 1.1);
       }
     }
   }
@@ -606,12 +652,37 @@ export class Game {
         this.combo = 0;
         this.tideX += 3.5;
         this.puff(hx0, hTop, 12, ['*', 'x', '+'], UI.gold, 3.2);
-        this.toast('SPARE SHELL / SAVED', UI.good, 2);
+        this.toast('SHELL', UI.good, 1.2);
         continue;
       }
-      this.crash(HAZARD_NAMES[hazard.kind]);
+      hazard.dead = true;
+      this.bump(hazard.kind, hx0, hTop);
       return;
     }
+  }
+
+  /** Obstacles hurt and slow the ride, but only the surge can end it. */
+  private bump(kind: HazardKind, x: number, y: number): void {
+    const bomb = kind === 'bomb';
+    const sharp = kind === 'spikes' || kind === 'thorns';
+    const gull = kind === 'gull';
+    this.hits += 1;
+    this.stumble = bomb ? 1 : sharp ? 0.9 : gull ? 0.5 : 0.65;
+    this.invuln = Math.max(this.invuln, 1.3);
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.speed = Math.max(8, this.speed * (bomb ? 0.7 : sharp ? 0.25 : gull ? 0.72 : 0.5));
+    this.stamina = Math.max(0, this.stamina - (bomb ? 20 : 12));
+    this.score = Math.max(0, this.score - 40 * this.scoreMult);
+    this.tideX = Math.min(PLAYER_X - 6, this.tideX + (bomb ? 9 : gull ? 3 : 6));
+    if (!gull) {
+      this.airborne = true;
+      this.vy = Math.min(this.vy, bomb ? -26 : -16);
+      if (bomb) this.y = Math.max(VIEW_TOP + 3, this.y - 1);
+    }
+    const style = bomb || sharp ? UI.warn : UI.dust;
+    this.puff(x, y, bomb ? 18 : 10, bomb ? ['*', 'x', '+'] : ['.', "'", '-'], style, 3.6);
+    this.toast(bomb ? 'BOMBED' : sharp ? 'FLAT' : gull ? 'GULLED' : 'BUMP', style, 0.9);
   }
 
   private openRelics(): void {
@@ -644,8 +715,8 @@ export class Game {
     this.phase = 'running';
     this.invuln = 1.4;
     this.nextRelic = this.scroll + RELIC_SPAN;
-    this.toast(`${blessing.name} / ${blessing.blurb}`, blessing.style, 2.4);
-    this.confetti(PLAYER_X + 4, this.y - 4, blessing.style, 16);
+    this.toast(blessing.name, blessing.style, 1.6);
+    this.confetti(PLAYER_X + 4, this.y - 4, blessing.style, 14);
   }
 
   private applyBlessing(id: BlessingId): void {
@@ -692,6 +763,7 @@ export class Game {
     this.overAt = this.time;
     this.combo = 0;
     this.boostPad = 0;
+    this.toastState = null;
     highScore = Math.max(highScore, Math.floor(this.score));
     bestDistance = Math.max(bestDistance, this.meters);
     this.puff(PLAYER_X + 4, this.y - 3, 18, ['*', 'x', '+', "'"], UI.feather, 4.2);
@@ -774,7 +846,7 @@ export class Game {
     this.drawFish(canvas, biome);
     this.drawHazards(canvas);
     this.drawParticles(canvas);
-    this.drawPlayer(canvas, biome);
+    this.drawPlayer(canvas);
     this.drawHud(canvas, biome);
     if (this.phase === 'ready') this.drawReady(canvas);
     else if (this.phase === 'blessing') this.drawBlessing(canvas);
@@ -784,9 +856,9 @@ export class Game {
   }
 
   private drawSky(canvas: Canvas, biome: Biome): void {
-    canvas.fillRect(0, VIEW_TOP, COLS, 6, ' ', undefined, biome.sky[0]);
-    canvas.fillRect(0, 9, COLS, 6, ' ', undefined, biome.sky[1]);
-    canvas.fillRect(0, 15, COLS, ROWS - 15, ' ', undefined, biome.sky[2]);
+    canvas.fillRect(0, VIEW_TOP, COLS, 7 - VIEW_TOP, ' ', undefined, biome.sky[0]);
+    canvas.fillRect(0, 7, COLS, HORIZON - 7, ' ', undefined, biome.sky[1]);
+    canvas.fillRect(0, HORIZON, COLS, ROWS - HORIZON, ' ', undefined, biome.sky[2]);
 
     if (biome.night) {
       for (let i = 0; i < 54; i += 1) {
@@ -889,19 +961,28 @@ export class Game {
   }
 
   private drawTide(canvas: Canvas): void {
-    if (this.tideX < 0) return;
+    if (this.tideX < -2) return;
     const edge = Math.min(COLS - 1, Math.floor(this.tideX));
     const tick = Math.floor(this.time * 7);
-    for (let x = 0; x <= edge; x += 1) {
-      for (let y = VIEW_TOP; y < FOOTER; y += 1) {
-        const wave = (x * 3 + y * 5 + tick) % 13;
-        if (wave === 0 && y > VIEW_TOP) {
-          canvas.put(x, y, '~', UI.waterFoam, UI.water);
-        } else if (x === edge && (y + tick) % 3 === 0) {
-          canvas.put(x, y, 'o', UI.waterFoam, UI.water);
-        } else {
+    if (edge >= 0) {
+      for (let x = 0; x <= edge; x += 1) {
+        for (let y = VIEW_TOP; y < FOOTER; y += 1) {
           canvas.put(x, y, ' ', undefined, UI.water);
         }
+      }
+    }
+
+    // A jagged foam edge, so the wall reads as moving water rather than a block.
+    for (let y = VIEW_TOP + 1; y < FOOTER; y += 1) {
+      const x = Math.min(COLS - 1, edge + ((y + tick) % 5 === 0 ? 1 : 0));
+      if (x >= 0) canvas.put(x, y, (y + tick) % 3 === 0 ? '~' : '|', UI.waterFoam, UI.water);
+    }
+
+    // The surge itself: a crest with a face, leaning over the rider.
+    if (edge > 7 && edge < COLS - 2) {
+      const face = [' .-~~~-. ', '/ o   o \\', '|   ^   |', '\\  \\_/  /', ' ~~~~~~~ '];
+      for (let row = 0; row < face.length; row += 1) {
+        canvas.text(edge - 6, VIEW_TOP + 1 + row, face[row]!, UI.waterFoam, UI.water);
       }
     }
   }
@@ -946,18 +1027,19 @@ export class Game {
     }
   }
 
-  private drawPlayer(canvas: Canvas, biome: Biome): void {
-    if (this.invuln > 0 && Math.floor(this.time * 14) % 2 === 0) return;
-    const wipeout = this.phase === 'over' && this.time - this.overAt < 0.55;
-    const frame = wipeout
+  private drawPlayer(canvas: Canvas): void {
+    if (this.invuln > 0 && this.stumble <= 0 && Math.floor(this.time * 14) % 2 === 0) return;
+    const tumble = this.stumble > 0 || (this.phase === 'over' && this.time - this.overAt < 0.55);
+    const frame = tumble
       ? PELICAN_WIPEOUT
       : this.airborne
         ? PELICAN_AIR
         : Math.floor(this.time * 8) % 2 === 0
           ? PELICAN_RIDE
           : PELICAN_PEDAL;
-    const body: string = biome.light ? UI.heroLight : UI.heroDark;
-    const x = this.phase === 'ready' ? 4 : PLAYER_X;
+    const body: string = UI.hero;
+    const jitter = this.stumble > 0 ? (Math.floor(this.time * 30) % 3) - 1 : 0;
+    const x = (this.phase === 'ready' ? 4 : PLAYER_X) + jitter;
     const top = Math.round(this.y) - frame.length + 1;
     for (let row = 0; row < frame.length; row += 1) {
       const line = frame[row]!;
@@ -975,7 +1057,7 @@ export class Game {
   }
 
   private drawHud(canvas: Canvas, biome: Biome): void {
-    canvas.fillRect(0, 0, COLS, 3, ' ', undefined, UI.bg);
+    canvas.fillRect(0, 0, COLS, 2, ' ', undefined, UI.bg);
     canvas.text(1, 0, 'SCORE', UI.dim, UI.bg);
     canvas.text(7, 0, scoreText(Math.floor(this.score)), UI.label, UI.bg);
     canvas.text(19, 0, 'BEST', UI.dim, UI.bg);
@@ -984,44 +1066,39 @@ export class Game {
     canvas.text(41, 0, distanceText(this.meters), UI.label, UI.bg);
 
     const multiplier = Math.max(0, this.combo);
-    canvas.text(51, 0, 'COMBO', UI.dim, UI.bg);
-    canvas.text(57, 0, `x${multiplier}`, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
+    canvas.text(51, 0, `x${multiplier}`, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
     canvas.text(COLS - biome.name.length - 1, 0, biome.name, biome.accent, UI.bg);
 
     const tideGap = this.tideX - (PLAYER_X - 1);
     const danger = Math.max(0, Math.min(1, 1 + tideGap / 30));
     const tideBehind = Math.max(0, Math.round((PLAYER_X - 1) - this.tideX));
-    canvas.text(1, 1, 'TIDE', UI.dim, UI.bg);
-    this.drawBar(canvas, 6, 1, 10, danger, tideGap > -8 ? UI.warn : UI.waterFoam);
-    canvas.text(18, 1, ` ${pad(tideBehind, 2)}m`, tideGap > -8 ? UI.warn : UI.text, UI.bg);
+    canvas.text(1, 1, 'SURGE', UI.dim, UI.bg);
+    this.drawBar(canvas, 7, 1, 12, danger, tideGap > -8 ? UI.warn : UI.waterFoam);
+    canvas.text(22, 1, ` ${pad(tideBehind, 2)}m`, tideGap > -8 ? UI.warn : UI.text, UI.bg);
 
-    canvas.text(24, 1, 'STAMINA', UI.dim, UI.bg);
-    this.drawBar(canvas, 32, 1, 8, this.stamina / 100, UI.boost);
-    canvas.text(43, 1, 'SHELL', UI.dim, UI.bg);
-    canvas.text(49, 1, this.shields > 0 ? '#'.repeat(this.shields) : '--', this.shields > 0 ? UI.good : UI.dim, UI.bg);
-
-    const tags = relicSummary(this.owned);
-    canvas.text(53, 1, tags.slice(0, COLS - 54), tags === '' ? UI.dim : UI.text, UI.bg);
-
-    canvas.text(1, 2, biome.name, biome.accent, UI.bg);
-    canvas.text(2 + biome.name.length, 2, `/ ${biome.tagline}`, UI.dim, UI.bg);
+    canvas.text(30, 1, 'STAM', UI.dim, UI.bg);
+    this.drawBar(canvas, 35, 1, 8, this.stamina / 100, this.stamina < this.boostCost ? UI.warn : UI.boost);
+    if (this.shields > 0) {
+      canvas.text(46, 1, '#'.repeat(this.shields), UI.good, UI.bg);
+    }
 
     const relicDistance = Math.max(0, Math.ceil((this.nextRelic - this.scroll) * METERS_PER_UNIT));
-    const relicText = this.phase === 'blessing' ? 'RELIC READY' : `NEXT RELIC ${pad(relicDistance, 3)}m`;
-    canvas.text(COLS - relicText.length - 1, 2, relicText, UI.gold, UI.bg);
-
-    if (this.phase === 'running' && tideGap > -8 && Math.floor(this.time * 6) % 2 === 0) {
-      canvas.center(3, '! THE TIDE IS AT YOUR WHEEL !', UI.warn, UI.bg);
-    }
+    const relicText =
+      this.phase === 'over'
+        ? ''
+        : this.phase === 'blessing'
+          ? 'PICK'
+          : `RELIC ${pad(relicDistance, 3)}m`;
+    if (relicText) canvas.text(COLS - relicText.length - 1, 1, relicText, UI.gold, UI.bg);
 
     const footer =
       this.phase === 'ready'
-        ? 'SPACE START / C COLOR / Q QUIT'
+        ? 'SPACE start / C colour / Q quit'
         : this.phase === 'blessing'
-          ? '1 2 3 PICK ONE / THE TIDE HOLDS ITS BREATH'
+          ? '1 / 2 / 3'
           : this.phase === 'over'
-            ? 'SPACE OR R RIDE AGAIN / Q QUIT'
-            : 'SPACE JUMP / D BOOST / S TUCK / C COLOR / Q QUIT';
+            ? 'SPACE retry / Q quit'
+            : 'SPACE jump / D boost / S dive / Q quit';
     canvas.center(FOOTER, footer, UI.dim, UI.panelDeep);
   }
 
@@ -1067,30 +1144,27 @@ export class Game {
   }
 
   private drawReady(canvas: Canvas): void {
-    const width = 46;
-    const height = 13;
+    const width = 44;
+    const height = 11;
     const x = Math.floor((COLS - width) / 2);
-    const y = 6;
+    const y = 5;
     this.panel(canvas, x, y, width, height, UI.border, UI.panel);
     canvas.text(x + 3, y + 2, "PELICAN'T RIDE", UI.accent, UI.panel);
     canvas.text(x + 3, y + 3, 'INFINITE FLOW', UI.gold, UI.panel);
-    canvas.text(x + 3, y + 5, 'one bird / one bike / one rude tide', UI.text, UI.panel);
-    canvas.text(x + 3, y + 7, 'SINGLE PLAYER', UI.label, UI.panel);
-    canvas.text(x + 3, y + 8, 'PRESS SPACE TO START', UI.good, UI.panel);
-    canvas.text(x + 3, y + 10, 'SPACE JUMP / D BOOST / S TUCK', UI.dim, UI.panel);
-    canvas.text(x + 3, y + 11, 'C COLOR / Q QUIT', UI.dim, UI.panel);
+    canvas.text(x + 3, y + 5, 'SINGLE PLAYER', UI.label, UI.panel);
+    canvas.text(x + 3, y + 6, 'PRESS SPACE TO START', UI.good, UI.panel);
+    canvas.text(x + 3, y + 8, 'SPACE jump / D boost / S dive', UI.dim, UI.panel);
   }
 
   private drawBlessing(canvas: Canvas): void {
     // A clean curtain, so the choice is readable at any terrain height and the
     // ride literally waits for the player.
     canvas.fillRect(0, VIEW_TOP, COLS, FOOTER - VIEW_TOP, ' ', undefined, UI.bg);
-    canvas.center(4, 'A GUST OF LUCK', UI.accent, UI.bg);
-    canvas.center(5, 'CHOOSE ONE RELIC / THE TIDE HOLDS ITS BREATH', UI.dim, UI.bg);
+    canvas.center(4, 'PICK A RELIC', UI.accent, UI.bg);
 
     const width = 22;
-    const height = 7;
-    const y = 8;
+    const height = 6;
+    const y = 9;
     const total = this.offers.length * width + Math.max(0, this.offers.length - 1) * 2;
     const startX = Math.max(2, Math.floor((COLS - total) / 2));
     for (let i = 0; i < this.offers.length; i += 1) {
@@ -1102,15 +1176,15 @@ export class Game {
       canvas.text(x + 2, y + 2, blessing.name, blessing.style, UI.panelDeep);
       canvas.text(x + 2, y + 3, blessing.blurb, UI.text, UI.panelDeep);
       const owned = this.owned.get(blessing.id) ?? 0;
-      canvas.text(x + 2, y + 5, `owned x${owned} / max ${blessing.max}`, UI.dim, UI.panelDeep);
+      const level = `x${owned}/${blessing.max}`;
+      canvas.text(x + width - 2 - level.length, y + 4, level, UI.dim, UI.panelDeep);
     }
-    canvas.center(16, 'PRESS 1 / 2 / 3', UI.gold, UI.bg);
   }
 
   private drawOver(canvas: Canvas): void {
-    const width = 46;
-    const height = 13;
-    const x = Math.min(COLS - width - 2, Math.floor((COLS - width) / 2) + 4);
+    const width = 42;
+    const height = 10;
+    const x = Math.floor((COLS - width) / 2);
     const y = 6;
     const centerIn = (text: string): number => x + Math.max(1, Math.floor((width - text.length) / 2));
     this.panel(canvas, x, y, width, height, UI.borderHot, UI.panel);
@@ -1118,20 +1192,18 @@ export class Game {
     const cause = truncate(this.cause, width - 4);
     canvas.text(centerIn(cause), y + 3, cause, UI.text, UI.panel);
     canvas.text(x + 3, y + 5, `DIST ${distanceText(this.meters)} / SCORE ${scoreText(Math.floor(this.score))}`, UI.label, UI.panel);
-    canvas.text(x + 3, y + 6, `FISH ${pad(this.fish, 3)} / BEST COMBO x${pad(this.maxCombo, 2)}`, UI.text, UI.panel);
-    const relics = relicSummary(this.owned, 99);
-    canvas.text(x + 3, y + 8, truncate(`RELICS ${relics === '' ? 'NONE' : relics}`, width - 6), UI.dim, UI.panel);
-    canvas.text(x + 3, y + 9, `BEST ${scoreText(Math.max(highScore, Math.floor(this.score)))} / ${distanceText(bestDistance)}`, UI.dim, UI.panel);
-    const again = '[SPACE / R] RIDE AGAIN';
-    canvas.text(centerIn(again), y + 11, again, UI.good, UI.panel);
+    canvas.text(x + 3, y + 6, `FISH ${pad(this.fish, 3)} / COMBO x${pad(this.maxCombo, 2)} / HITS ${pad(this.hits, 2)}`, UI.text, UI.panel);
+    canvas.text(x + 3, y + 7, `BEST ${scoreText(Math.max(highScore, Math.floor(this.score)))} / ${distanceText(bestDistance)}`, UI.dim, UI.panel);
+    const again = '[SPACE] RIDE AGAIN';
+    canvas.text(centerIn(again), y + 8, again, UI.good, UI.panel);
   }
 
   private drawToast(canvas: Canvas): void {
     if (!this.toastState) return;
     const text = truncate(this.toastState.text, COLS - 8);
     const x = Math.max(1, Math.floor((COLS - text.length) / 2));
-    canvas.fillRect(x - 2, 4, text.length + 4, 1, ' ', undefined, UI.panelDeep);
-    canvas.text(x, 4, text, this.toastState.style, UI.panelDeep);
+    canvas.fillRect(x - 2, VIEW_TOP, text.length + 4, 1, ' ', undefined, UI.panelDeep);
+    canvas.text(x, VIEW_TOP, text, this.toastState.style, UI.panelDeep);
   }
 }
 
@@ -1149,15 +1221,6 @@ function scoreText(value: number): string {
 function distanceText(value: number): string {
   const meters = Math.max(0, Math.floor(value));
   return meters < 10_000 ? `${pad(meters, 4)}m` : `${(meters / 1000).toFixed(1)}k`;
-}
-
-function relicSummary(owned: Map<BlessingId, number>, limit = 3): string {
-  const entries = [...owned.entries()];
-  const shown = entries
-    .slice(0, limit)
-    .map(([id, count]) => `${RELIC_TAGS[id]}${count > 1 ? count : ''}`);
-  const extra = entries.length - shown.length;
-  return shown.join(' / ') + (extra > 0 ? ` +${extra}` : '');
 }
 
 function truncate(value: string, width: number): string {
