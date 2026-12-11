@@ -14,6 +14,8 @@ import {
   HERO_H,
   HERO_W,
   PELICAN_AIR,
+  PELICAN_DIVE,
+  PELICAN_DIVE2,
   PELICAN_PEDAL,
   PELICAN_RIDE,
   PELICAN_WIPEOUT,
@@ -116,6 +118,18 @@ export interface GameOptions {
   calm?: boolean;
   /** UI language; Chinese by default because the cabinet lives in a zh terminal. */
   lang?: Lang;
+  /** Keep the same hazard/fish course after a restart, for shared races. */
+  sharedSeed?: boolean;
+}
+
+/** Another live rider, pushed in by the telnet room every frame. */
+export interface PeerSnapshot {
+  id: string;
+  label: string;
+  scroll: number;
+  y: number;
+  airborne: boolean;
+  phase: Phase;
 }
 
 export interface GameState {
@@ -136,6 +150,9 @@ export interface GameState {
   relics: Partial<Record<BlessingId, number>>;
   offers: BlessingId[];
   airborne: boolean;
+  diving: boolean;
+  drafting: boolean;
+  peers: number;
   y: number;
   hazards: number;
   fishes: number;
@@ -144,6 +161,7 @@ export interface GameState {
 export class Game {
   private readonly seed: number;
   private readonly calm: boolean;
+  private readonly sharedSeed: boolean;
   private rng: () => number;
   private fxRng: () => number;
   private runCount = 0;
@@ -159,6 +177,7 @@ export class Game {
   private airborne = false;
   private jumpsLeft = 1;
   private tuck = 0;
+  private diveFx = 0;
   private stamina = 100;
   private boostPad = 0;
   private invuln = 0;
@@ -183,6 +202,11 @@ export class Game {
   private offers: BlessingDef[] = [];
   private owned = new Map<BlessingId, number>();
   private toastState: ToastState | null = null;
+  private peers: PeerSnapshot[] = [];
+  private peerCooldown = new Map<string, number>();
+  private drafting = 0;
+  private draftFx = 0;
+  private draftOn = false;
 
   private maxJumps = 1;
   private jumpPower = 1;
@@ -200,6 +224,7 @@ export class Game {
     this.seed = seed >>> 0;
     this.calm = options.calm === true;
     this.lang = options.lang === 'en' ? 'en' : 'zh';
+    this.sharedSeed = options.sharedSeed === true;
     this.rng = mulberry32(this.seed);
     this.fxRng = mulberry32((this.seed ^ 0x9e3779b9) >>> 0);
     this.y = groundHeight(PLAYER_CENTER) ?? GROUND_BASE;
@@ -211,6 +236,16 @@ export class Game {
 
   get language(): Lang {
     return this.lang;
+  }
+
+  /** Replace the ghost riders shown alongside this game. */
+  setPeers(peers: readonly PeerSnapshot[]): void {
+    this.peers = [...peers];
+  }
+
+  /** Live position other connections use to draw this rider's ghost. */
+  riderState(): { scroll: number; y: number; airborne: boolean; phase: Phase } {
+    return { scroll: this.scroll, y: this.y, airborne: this.airborne, phase: this.phase };
   }
 
   press(action: Action): void {
@@ -236,10 +271,11 @@ export class Game {
         if (this.phase === 'running') this.boost();
         return;
       case 'tuck':
-        if (this.phase === 'running' && this.airborne && this.stumble <= 0) {
-          this.tuck = 0.28;
-          this.vy += 9;
-          this.puff(PLAYER_X + 2, this.y - 2, 4, ['v', '|'], UI.spark, 1.4);
+        if (this.phase === 'running' && this.airborne && this.stumble <= 0 && this.tuck <= 0) {
+          this.tuck = 0.9;
+          this.diveFx = 0;
+          this.vy += 10;
+          this.puff(PLAYER_X + 2, this.y - 2, 5, ['v', '|', '\\'], UI.spark, 1.6);
         }
         return;
       case 'choose1':
@@ -291,6 +327,9 @@ export class Game {
       relics: Object.fromEntries(this.owned) as Partial<Record<BlessingId, number>>,
       offers: this.offers.map((offer) => offer.id),
       airborne: this.airborne,
+      diving: this.tuck > 0 && this.airborne,
+      drafting: this.drafting > 0,
+      peers: this.peers.length,
       y: this.y,
       hazards: this.hazards.length,
       fishes: this.fishes.length,
@@ -311,7 +350,9 @@ export class Game {
 
   private start(): void {
     this.runCount += 1;
-    this.rng = mulberry32((this.seed + this.runCount * 0x85ebca6b) >>> 0);
+    this.rng = this.sharedSeed
+      ? mulberry32(this.seed)
+      : mulberry32((this.seed + this.runCount * 0x85ebca6b) >>> 0);
     this.fxRng = mulberry32((this.seed ^ (this.runCount * 0x9e3779b9)) >>> 0);
     this.phase = 'running';
     this.scroll = 0;
@@ -321,6 +362,7 @@ export class Game {
     this.airborne = false;
     this.jumpsLeft = 1;
     this.tuck = 0;
+    this.diveFx = 0;
     this.stamina = 100;
     this.boostPad = 0;
     this.invuln = 1.1;
@@ -337,6 +379,10 @@ export class Game {
     this.particles = [];
     this.offers = [];
     this.owned = new Map();
+    this.peerCooldown.clear();
+    this.drafting = 0;
+    this.draftFx = 0;
+    this.draftOn = false;
     this.spawnCursor = COLS + 12;
     this.nextRelic = RELIC_SPAN;
     this.biomeIndex = 0;
@@ -370,6 +416,12 @@ export class Game {
     this.stumble = Math.max(0, this.stumble - step);
     this.boostPad *= Math.exp(-1.9 * step);
     if (this.stumble <= 0) this.stamina = Math.min(100, this.stamina + this.regen * step);
+    for (const [id, ttl] of this.peerCooldown) {
+      const left = ttl - step;
+      if (left <= 0) this.peerCooldown.delete(id);
+      else this.peerCooldown.set(id, left);
+    }
+    this.drafting = this.peerDraft();
 
     const wx = this.scroll + PLAYER_CENTER;
     const ground = groundHeight(wx);
@@ -381,6 +433,7 @@ export class Game {
             MAX_SPEED,
             (CRUISE + Math.min(16, this.meters * 0.004) + this.combo * 0.35) * this.speedMult +
               this.boostPad +
+              this.drafting * 7 +
               slope * 11,
           );
     this.speed += (target - this.speed) * Math.min(1, step * 2.6);
@@ -397,6 +450,9 @@ export class Game {
     this.moveHazards(step);
     this.collectFish();
     this.checkHazards();
+    if (this.phase !== 'running') return;
+    this.checkPeerCollisions();
+    this.updatePeerTrails(step);
     if (this.phase !== 'running') return;
 
     if (this.comboTimer > 0) {
@@ -447,12 +503,14 @@ export class Game {
 
     if (ground !== null && this.y >= ground) {
       const impact = this.vy;
+      const diving = this.tuck > 0;
       this.y = ground;
       this.vy = 0;
       this.airborne = false;
       this.jumpsLeft = this.maxJumps;
-      if (impact > 9) {
-        this.puff(PLAYER_X + 3, this.y, 7, ['.', '*', "'"], UI.dust, 2.2);
+      this.tuck = 0;
+      if (impact > 9 || diving) {
+        this.puff(PLAYER_X + 3, this.y, diving ? 12 : 7, ['.', '*', "'"], UI.dust, diving ? 3.4 : 2.2);
         this.score += 2 * this.scoreMult;
       }
       return;
@@ -706,6 +764,85 @@ export class Game {
     this.toast(bomb ? copy.bombed : sharp ? copy.flat : gull ? copy.gulled : copy.bump, style, 0.9);
   }
 
+  /** How much slipstream a rider just ahead is giving us. */
+  private peerDraft(): number {
+    let best = 0;
+    for (const peer of this.peers) {
+      if (peer.phase !== 'running' || this.peerCooldown.has(peer.id)) continue;
+      const ahead = peer.scroll - this.scroll;
+      if (ahead < 9 || ahead > 40) continue;
+      if (peer.airborne !== this.airborne) continue;
+      if (Math.abs(peer.y - this.y) > 3.2) continue;
+      best = Math.max(best, 1 - (ahead - 9) / 31);
+    }
+    const wasDrafting = this.draftOn;
+    this.draftOn = best > 0;
+    if (this.draftOn && !wasDrafting) this.toast(copyFor(this.lang).draft, UI.boost, 1.1);
+    return best;
+  }
+
+  /** A rider clipping another rider is a soft bump, then both fade through. */
+  private checkPeerCollisions(): void {
+    if (this.invuln > 0 || this.stumble > 0) return;
+    for (const peer of this.peers) {
+      if (peer.phase !== 'running' || this.peerCooldown.has(peer.id)) continue;
+      if (Math.abs(peer.scroll - this.scroll) >= 7) continue;
+      if (peer.airborne !== this.airborne) continue;
+      if (Math.abs(peer.y - this.y) > 2.8) continue;
+      this.peerBump(peer);
+      return;
+    }
+  }
+
+  private peerBump(peer: PeerSnapshot): void {
+    const copy = copyFor(this.lang);
+    this.hits += 1;
+    this.peerCooldown.set(peer.id, 1.3);
+    this.invuln = Math.max(this.invuln, 0.9);
+    this.stumble = Math.max(this.stumble, 0.24);
+    this.speed = Math.max(10, this.speed * 0.86);
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.boostPad *= 0.5;
+    this.puff(PLAYER_X + 4, this.y - 3, 10, ['*', '~', '+'], UI.feather, 3);
+    this.toast(`${copy.bump} ${peer.label}`, UI.dust, 0.9);
+  }
+
+  /** Speed streaks for diving and for sitting in another rider's slipstream. */
+  private updatePeerTrails(step: number): void {
+    this.diveFx -= step;
+    this.draftFx -= step;
+    if (this.tuck > 0 && this.diveFx <= 0) {
+      this.diveFx = 0.06;
+      this.particles.push({
+        x: PLAYER_X - 1 + this.fxRng() * 3,
+        y: this.y - 2 + this.fxRng() * 4,
+        vx: -18 - this.fxRng() * 10,
+        vy: (this.fxRng() - 0.5) * 2,
+        life: 0.22,
+        max: 0.22,
+        char: this.fxRng() < 0.5 ? '-' : '\\',
+        style: UI.spark,
+        gravity: 0,
+      });
+    }
+    if (this.drafting > 0 && this.draftFx <= 0) {
+      this.draftFx = 0.1;
+      this.particles.push({
+        x: PLAYER_X - 2,
+        y: this.y - 2 - this.fxRng() * 2,
+        vx: -10,
+        vy: 0,
+        life: 0.3,
+        max: 0.3,
+        char: '>',
+        style: UI.boost,
+        gravity: 0,
+      });
+    }
+    if (this.particles.length > 180) this.particles.splice(0, this.particles.length - 180);
+  }
+
   private openRelics(): void {
     const pool = BLESSINGS.filter((blessing) => (this.owned.get(blessing.id) ?? 0) < blessing.max);
     if (pool.length === 0) {
@@ -863,6 +1000,7 @@ export class Game {
     this.drawSky(canvas, biome);
     this.drawBackdrop(canvas, biome);
     this.drawGround(canvas, biome);
+    this.drawPeers(canvas);
     this.drawTide(canvas);
     this.drawFish(canvas, biome);
     this.drawHazards(canvas);
@@ -1048,16 +1186,48 @@ export class Game {
     }
   }
 
+  /** Other players are dim ghosts, so the local rider always reads first. */
+  private drawPeers(canvas: Canvas): void {
+    for (const peer of this.peers) {
+      if (peer.phase !== 'running') continue;
+      const x = PLAYER_X + Math.round(peer.scroll - this.scroll);
+      if (x <= -HERO_W || x >= COLS + HERO_W) continue;
+      const frame = peer.airborne ? PELICAN_AIR : PELICAN_RIDE;
+      const top = Math.round(peer.y) - frame.length + 1;
+      const fading = this.peerCooldown.has(peer.id);
+      const touching =
+        Math.abs(peer.scroll - this.scroll) < HERO_W && Math.abs(peer.y - this.y) < 3;
+      const style = fading ? UI.ghostFade : touching ? UI.warn : UI.ghost;
+      for (let row = 0; row < frame.length; row += 1) {
+        const line = frame[row]!;
+        for (let col = 0; col < line.length; col += 1) {
+          const char = line[col]!;
+          if (char === ' ') continue;
+          canvas.put(x + col, top + row, char, style);
+        }
+      }
+      const label = `[${peer.label}]`;
+      if (top - 1 >= VIEW_TOP && x >= 0 && x + label.length <= COLS) {
+        canvas.text(x, top - 1, label, fading ? UI.ghostFade : UI.dim);
+      }
+    }
+  }
+
   private drawPlayer(canvas: Canvas): void {
-    if (this.invuln > 0 && this.stumble <= 0 && Math.floor(this.time * 14) % 2 === 0) return;
+    if (this.invuln > 0 && this.stumble <= 0 && !this.airborne && Math.floor(this.time * 14) % 2 === 0) return;
     const tumble = this.stumble > 0 || (this.phase === 'over' && this.time - this.overAt < 0.55);
+    const diving = this.tuck > 0 && this.airborne;
     const frame = tumble
       ? PELICAN_WIPEOUT
-      : this.airborne
-        ? PELICAN_AIR
-        : Math.floor(this.time * 8) % 2 === 0
-          ? PELICAN_RIDE
-          : PELICAN_PEDAL;
+      : diving
+        ? Math.floor(this.time * 18) % 2 === 0
+          ? PELICAN_DIVE
+          : PELICAN_DIVE2
+        : this.airborne
+          ? PELICAN_AIR
+          : Math.floor(this.time * 8) % 2 === 0
+            ? PELICAN_RIDE
+            : PELICAN_PEDAL;
     const body: string = UI.hero;
     const jitter = this.stumble > 0 ? (Math.floor(this.time * 30) % 3) - 1 : 0;
     const x = (this.phase === 'ready' ? 4 : PLAYER_X) + jitter;
@@ -1096,7 +1266,12 @@ export class Game {
     cursor += 8;
 
     const multiplier = Math.max(0, this.combo);
-    canvas.text(cursor, 0, `x${multiplier}`, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
+    const comboText = `x${multiplier}`;
+    canvas.text(cursor, 0, comboText, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
+    cursor += displayWidth(comboText) + 2;
+    if (this.peers.length > 0) {
+      canvas.text(cursor, 0, `${copy.hudRiders} ${this.peers.length + 1}`, UI.dim, UI.bg);
+    }
     const biomeLabel = biomeName(biome, this.lang);
     canvas.text(COLS - displayWidth(biomeLabel) - 1, 0, biomeLabel, biome.accent, UI.bg);
 

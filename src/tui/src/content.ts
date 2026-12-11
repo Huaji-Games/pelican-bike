@@ -178,6 +178,20 @@ export const PELICAN_AIR: readonly string[] = [
   ' +=|==|+  ',
   '   o  o   ',
 ];
+export const PELICAN_DIVE: readonly string[] = [
+  '          ',
+  '   .--.   ',
+  '  (o>~~)  ',
+  ' /(____)\\ ',
+  ' +=|==|+  ',
+];
+export const PELICAN_DIVE2: readonly string[] = [
+  '          ',
+  '  .--.    ',
+  ' (o>~~)   ',
+  '/(____)\\  ',
+  '+=|==|+   ',
+];
 export const PELICAN_WIPEOUT: readonly string[] = [
   '  .--.    ',
   ' (x>~~)   ',
@@ -269,5 +283,7 @@ export const UI = {
   dust: '38;5;241',
   feather: '38;5;250',
   boost: '1;38;5;74',
+  ghost: '38;5;244',
+  ghostFade: '38;5;238',
 } as const;
 

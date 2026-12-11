@@ -17,6 +17,7 @@ export interface Copy {
   readonly hudStamina: string;
   readonly hudRelic: string;
   readonly hudPick: string;
+  readonly hudRiders: string;
   readonly pickRelic: string;
   readonly overTitle: string;
   readonly overCause: string;
@@ -35,6 +36,7 @@ export interface Copy {
   readonly gulled: string;
   readonly bump: string;
   readonly golden: string;
+  readonly draft: string;
   readonly footerReady: string;
   readonly footerRunning: string;
   readonly footerBlessing: string;
@@ -47,7 +49,7 @@ export const COPY: Record<Lang, Copy> = {
     languageName: 'ENGLISH',
     readySub: 'INFINITE FLOW',
     readyStart: 'PRESS SPACE TO START',
-    readyControls: 'SPACE jump / D boost / S dive',
+    readyControls: 'SPACE jump / D boost / S or ↓ dive',
     readyKeys: 'L language / C colour / Q quit',
     hudScore: 'SCORE',
     hudBest: 'BEST',
@@ -56,6 +58,7 @@ export const COPY: Record<Lang, Copy> = {
     hudStamina: 'STAM',
     hudRelic: 'RELIC',
     hudPick: 'PICK',
+    hudRiders: 'RIDERS',
     pickRelic: 'PICK A RELIC',
     overTitle: 'WIPEOUT',
     overCause: 'caught by the surge',
@@ -74,8 +77,9 @@ export const COPY: Record<Lang, Copy> = {
     gulled: 'GULLED',
     bump: 'BUMP',
     golden: 'GOLDEN',
+    draft: 'DRAFT',
     footerReady: 'SPACE start / L lang / C colour / Q quit',
-    footerRunning: 'SPACE jump / D boost / S dive / L lang / Q quit',
+    footerRunning: 'SPACE jump / D boost / S or ↓ dive / L lang / Q quit',
     footerBlessing: '1 / 2 / 3 choose',
     footerOver: 'SPACE retry / L lang / Q quit',
     exit: 'Thanks for riding!',
@@ -84,7 +88,7 @@ export const COPY: Record<Lang, Copy> = {
     languageName: '中文',
     readySub: '无限流',
     readyStart: '按空格开始',
-    readyControls: '空格 跳跃 / D 加速 / S 俯冲',
+    readyControls: '空格 跳跃 / D 加速 / S 或 ↓ 俯冲',
     readyKeys: 'L 语言 / C 颜色 / Q 退出',
     hudScore: '分数',
     hudBest: '最佳',
@@ -93,6 +97,7 @@ export const COPY: Record<Lang, Copy> = {
     hudStamina: '体力',
     hudRelic: '遗物',
     hudPick: '选择',
+    hudRiders: '同骑',
     pickRelic: '选一个遗物',
     overTitle: '翻车',
     overCause: '被浪头追上',
@@ -111,8 +116,9 @@ export const COPY: Record<Lang, Copy> = {
     gulled: '被鸟撞',
     bump: '碰撞',
     golden: '金鱼',
+    draft: '跟车',
     footerReady: '空格 开始 / L 语言 / C 颜色 / Q 退出',
-    footerRunning: '空格 跳跃 / D 加速 / S 俯冲 / L 语言 / Q 退出',
+    footerRunning: '空格 跳跃 / D 加速 / S 或 ↓ 俯冲 / L 语言 / Q 退出',
     footerBlessing: '1 / 2 / 3 选择',
     footerOver: '空格 重来 / L 语言 / Q 退出',
     exit: '感谢骑行！',

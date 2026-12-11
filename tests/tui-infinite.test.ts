@@ -179,6 +179,77 @@ test('a rider who never touches the controls is eventually caught by the surge',
   assert.ok(end.distance > 0);
 });
 
+test('another rider appears as a ghost and a clip costs speed once', () => {
+  const game = new Game(11, { calm: true, sharedSeed: true }) as any;
+  game.press('jump');
+  for (let i = 0; i < 90; i += 1) game.tick(1 / 60);
+  const before = game.state();
+
+  game.setPeers([
+    {
+      id: 'r2',
+      label: 'P2',
+      scroll: game.scroll,
+      y: game.y,
+      airborne: false,
+      phase: 'running',
+    },
+  ]);
+  game.tick(1 / 60);
+  const after = game.state();
+  assert.equal(after.peers, 1);
+  assert.ok(after.hits >= 1, 'clipping another rider should count as a bump');
+  assert.ok(after.speed < before.speed, 'a rider bump should cost speed');
+  const frame = game.render();
+  assert.ok(frame.some((row) => row.includes('[P2]')), 'the other rider should be visible');
+  for (const row of frame) assert.equal(displayWidth(row), COLS);
+
+  const hits = game.state().hits;
+  game.tick(1 / 60);
+  assert.equal(game.state().hits, hits, 'the cooldown should let riders fade through');
+});
+
+test('riding in another rider slipstream raises the drafting flag', () => {
+  const game = new Game(12, { calm: true }) as any;
+  game.press('jump');
+  for (let i = 0; i < 90; i += 1) game.tick(1 / 60);
+  const before = game.state();
+  game.setPeers([
+    {
+      id: 'r3',
+      label: 'P3',
+      scroll: game.scroll + 16,
+      y: game.y,
+      airborne: false,
+      phase: 'running',
+    },
+  ]);
+  game.tick(1 / 60);
+  const after = game.state();
+  assert.equal(after.drafting, true);
+  assert.ok(after.speed >= before.speed, 'a slipstream should not slow the rider');
+});
+
+test('diving switches to the dive pose and resets on landing', () => {
+  const game = new Game(13, { calm: true }) as any;
+  game.press('jump');
+  for (let i = 0; i < 10; i += 1) game.tick(1 / 60);
+  game.press('jump');
+  game.tick(0.05);
+  assert.equal(game.state().airborne, true);
+  game.press('tuck');
+  assert.equal(game.state().diving, true);
+  assert.match(game.render().join('\n'), /\(o>~~\)/);
+
+  let guard = 0;
+  while (game.state().airborne && guard < 300) {
+    game.tick(1 / 60);
+    guard += 1;
+  }
+  assert.equal(game.state().airborne, false);
+  assert.equal(game.state().diving, false);
+});
+
 test('the same seed replays the same calm course', () => {
   const a = new Game(6, { calm: true });
   const b = new Game(6, { calm: true });

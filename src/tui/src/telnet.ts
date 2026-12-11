@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { Game, ROWS } from './game';
+import { Game, ROWS, type PeerSnapshot } from './game';
 import type { Lang } from './i18n';
 
 const MAX_CONNECTIONS = 24;
@@ -24,9 +24,21 @@ export interface TuiServer {
   close: () => void;
 }
 
+interface Rider {
+  id: string;
+  label: string;
+  game: Game;
+}
+
 export function startTuiServer({ port, host, lang = 'zh' }: TuiServerOptions): TuiServer {
   const sockets = new Set<net.Socket>();
-  const server = net.createServer((socket) => handleConnection(socket, sockets, lang));
+  const riders = new Map<net.Socket, Rider>();
+  const worldSeed = (Date.now() ^ Math.imul(process.pid, 0x9e3779b1)) >>> 0;
+  let nextRider = 0;
+  const server = net.createServer((socket) => {
+    nextRider += 1;
+    handleConnection(socket, sockets, riders, lang, worldSeed, nextRider);
+  });
 
   server.listen(port, host, () => {
     console.log(`[tui] listening on ${host}:${port}`);
@@ -44,12 +56,20 @@ export function startTuiServer({ port, host, lang = 'zh' }: TuiServerOptions): T
         }
       }
       sockets.clear();
+      riders.clear();
       server.close();
     },
   };
 }
 
-function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: Lang): void {
+function handleConnection(
+  socket: net.Socket,
+  sockets: Set<net.Socket>,
+  riders: Map<net.Socket, Rider>,
+  lang: Lang,
+  worldSeed: number,
+  riderNumber: number,
+): void {
   if (sockets.size >= MAX_CONNECTIONS) {
     socket.end('Server is full, please try again later.\r\n');
     return;
@@ -62,7 +82,13 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: La
   socket.write(Buffer.from([255, 251, 1, 255, 251, 3])); // IAC WILL ECHO, IAC WILL SGA
   socket.write(ENTER_SCREEN);
 
-  const game = new Game(undefined, { lang });
+  const rider: Rider = {
+    id: `r${riderNumber}`,
+    label: `P${riderNumber}`,
+    game: new Game(worldSeed, { lang, sharedSeed: true }),
+  };
+  riders.set(socket, rider);
+  const game = rider.game;
   let previous: string[] = [];
   let lastInput = Date.now();
   let lastTick = performance.now();
@@ -88,6 +114,7 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: La
     closed = true;
     if (timer) clearInterval(timer);
     sockets.delete(socket);
+    riders.delete(socket);
   };
 
   const quit = (): void => {
@@ -101,6 +128,14 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: La
     const now = performance.now();
     const dt = Math.min(0.1, (now - lastTick) / 1000);
     lastTick = now;
+    const peers: PeerSnapshot[] = [];
+    for (const [otherSocket, other] of riders) {
+      if (otherSocket === socket) continue;
+      const live = other.game.riderState();
+      if (live.phase !== 'running') continue;
+      peers.push({ id: other.id, label: other.label, ...live });
+    }
+    game.setPeers(peers);
     game.tick(dt);
     paint();
     if (Date.now() - lastInput > IDLE_TIMEOUT_MS) quit();
@@ -111,10 +146,10 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: La
     const text = stripTelnet(chunk)
       .toString('latin1')
       // Map cursor keys to the same letters before the character loop.
-      .replace(/\x1b\[A|\x1bOA/g, 'w')
-      .replace(/\x1b\[B|\x1bOB/g, 's')
-      .replace(/\x1b\[C|\x1bOC/g, 'd')
-      .replace(/\x1b\[D|\x1bOD/g, 'a');
+      .replace(/\x1b\[A|\x1bOA|\x1b\[1A/g, 'w')
+      .replace(/\x1b\[B|\x1bOB|\x1b\[1B|\x1b\[2B|\x1b\[1;2B/g, 's')
+      .replace(/\x1b\[C|\x1bOC|\x1b\[1C/g, 'd')
+      .replace(/\x1b\[D|\x1bOD|\x1b\[1D/g, 'a');
 
     for (const key of text) {
       if (key === 'q' || key === 'Q' || key === '\x03') {
