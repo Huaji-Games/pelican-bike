@@ -1,5 +1,6 @@
 import net from 'node:net';
 import { Game, ROWS } from './game';
+import type { Lang } from './i18n';
 
 const MAX_CONNECTIONS = 24;
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -14,6 +15,8 @@ const LEAVE_SCREEN = '\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l';
 export interface TuiServerOptions {
   port: number;
   host: string;
+  /** Default UI language; individual players can toggle it with L. */
+  lang?: Lang;
 }
 
 export interface TuiServer {
@@ -21,9 +24,9 @@ export interface TuiServer {
   close: () => void;
 }
 
-export function startTuiServer({ port, host }: TuiServerOptions): TuiServer {
+export function startTuiServer({ port, host, lang = 'zh' }: TuiServerOptions): TuiServer {
   const sockets = new Set<net.Socket>();
-  const server = net.createServer((socket) => handleConnection(socket, sockets));
+  const server = net.createServer((socket) => handleConnection(socket, sockets, lang));
 
   server.listen(port, host, () => {
     console.log(`[tui] listening on ${host}:${port}`);
@@ -46,7 +49,7 @@ export function startTuiServer({ port, host }: TuiServerOptions): TuiServer {
   };
 }
 
-function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
+function handleConnection(socket: net.Socket, sockets: Set<net.Socket>, lang: Lang): void {
   if (sockets.size >= MAX_CONNECTIONS) {
     socket.end('Server is full, please try again later.\r\n');
     return;
@@ -59,7 +62,7 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
   socket.write(Buffer.from([255, 251, 1, 255, 251, 3])); // IAC WILL ECHO, IAC WILL SGA
   socket.write(ENTER_SCREEN);
 
-  const game = new Game();
+  const game = new Game(undefined, { lang });
   let previous: string[] = [];
   let lastInput = Date.now();
   let lastTick = performance.now();
@@ -90,7 +93,8 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
   const quit = (): void => {
     if (closed) return;
     cleanup();
-    socket.end(`${LEAVE_SCREEN}Thanks for riding!\r\n`);
+    const bye = game.language === 'zh' ? '感谢骑行！' : 'Thanks for riding!';
+    socket.end(`${LEAVE_SCREEN}${bye}\r\n`);
   };
 
   timer = setInterval(() => {
@@ -127,6 +131,12 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
         previous = [];
         continue;
       }
+      if (key === 'l' || key === 'L') {
+        game.press('language');
+        // Wide glyphs change cell boundaries, so repaint the whole grid.
+        previous = [];
+        continue;
+      }
       if (key === '1') {
         game.press('choose1');
         continue;
@@ -151,7 +161,7 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
         game.press('jump');
         continue;
       }
-      if (key === 'd' || key === 'D' || key === 'l' || key === 'L') {
+      if (key === 'd' || key === 'D') {
         game.press('boost');
         continue;
       }

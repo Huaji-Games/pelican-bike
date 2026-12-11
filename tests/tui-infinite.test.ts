@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, COLS, ROWS } from '../src/tui/src/game';
+import { displayWidth } from '../src/tui/src/screen';
 import { gapAt } from '../src/tui/src/world';
 
 const stripAnsi = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, '');
 
 test('the terminal ride paints an 80 by 24 frame in plain and colour modes', () => {
-  const game = new Game(1);
+  const game = new Game(1, { lang: 'en' });
   const plain = game.render();
   assert.equal(plain.length, ROWS);
-  for (const row of plain) assert.equal(row.length, COLS);
+  for (const row of plain) assert.equal(displayWidth(row), COLS);
   assert.match(plain[0]!, /SCORE 000000/);
 
   const ansi = game.renderAnsi();
@@ -19,8 +20,27 @@ test('the terminal ride paints an 80 by 24 frame in plain and colour modes', () 
 
   const screen = plain.join('\n');
   assert.match(screen, /PELICAN'T RIDE/);
-  assert.match(screen, /SINGLE PLAYER/);
+  assert.doesNotMatch(screen, /SINGLE PLAYER/);
   assert.match(screen, /PRESS SPACE TO START/);
+});
+
+test('chinese frames keep 80 terminal columns and can switch back to english', () => {
+  const game = new Game(1, { lang: 'zh' });
+  const plain = game.render();
+  assert.equal(plain.length, ROWS);
+  for (const row of plain) assert.equal(displayWidth(row), COLS, row);
+  const screen = plain.join('\n');
+  assert.match(screen, /按空格开始/);
+  assert.match(screen, /无限流/);
+  assert.doesNotMatch(screen, /SINGLE PLAYER/);
+  assert.equal(game.state().lang, 'zh');
+  assert.deepEqual(game.renderAnsi().map(stripAnsi), plain, 'ANSI must not shift wide glyphs');
+
+  game.press('language');
+  assert.equal(game.state().lang, 'en');
+  assert.match(game.render().join('\n'), /PRESS SPACE TO START/);
+  game.press('language');
+  assert.match(game.render().join('\n'), /按空格开始/);
 });
 
 test('a calm ride advances, jumps upward and lands again', () => {

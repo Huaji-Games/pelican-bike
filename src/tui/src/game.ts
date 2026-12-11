@@ -19,12 +19,17 @@ import {
   PELICAN_WIPEOUT,
   UI,
   WIDE_HAZARD_ART,
+  biomeName,
+  blessingBlurb,
+  blessingName,
+  blessingTag,
   type BlessingDef,
   type BlessingId,
   type Biome,
   type HazardKind,
 } from './content';
-import { Canvas } from './screen';
+import { copyFor, frenzyLine, languageLine, type Lang } from './i18n';
+import { Canvas, charWidth, displayWidth } from './screen';
 import {
   GROUND_BASE,
   HORIZON,
@@ -63,7 +68,8 @@ export type Action =
   | 'choose1'
   | 'choose2'
   | 'choose3'
-  | 'color';
+  | 'color'
+  | 'language';
 
 interface Hazard {
   kind: HazardKind;
@@ -108,10 +114,13 @@ interface ToastState {
 export interface GameOptions {
   /** Disable hazards and the tide; used by the attract loop and tests. */
   calm?: boolean;
+  /** UI language; Chinese by default because the cabinet lives in a zh terminal. */
+  lang?: Lang;
 }
 
 export interface GameState {
   phase: Phase;
+  lang: Lang;
   cause: string;
   distance: number;
   score: number;
@@ -141,6 +150,7 @@ export class Game {
 
   private phase: Phase = 'ready';
   private colour = true;
+  private lang: Lang;
   private time = 0;
   private scroll = 0;
   private speed = CRUISE;
@@ -189,6 +199,7 @@ export class Game {
   constructor(seed = Date.now() % 0xffffffff, options: GameOptions = {}) {
     this.seed = seed >>> 0;
     this.calm = options.calm === true;
+    this.lang = options.lang === 'en' ? 'en' : 'zh';
     this.rng = mulberry32(this.seed);
     this.fxRng = mulberry32((this.seed ^ 0x9e3779b9) >>> 0);
     this.y = groundHeight(PLAYER_CENTER) ?? GROUND_BASE;
@@ -198,10 +209,18 @@ export class Game {
     return this.colour;
   }
 
+  get language(): Lang {
+    return this.lang;
+  }
+
   press(action: Action): void {
     switch (action) {
       case 'color':
         this.colour = !this.colour;
+        return;
+      case 'language':
+        this.lang = this.lang === 'zh' ? 'en' : 'zh';
+        this.toastState = null;
         return;
       case 'restart':
         this.start();
@@ -256,6 +275,7 @@ export class Game {
   state(): GameState {
     return {
       phase: this.phase,
+      lang: this.lang,
       cause: this.cause,
       distance: this.meters,
       score: Math.floor(this.score),
@@ -389,7 +409,7 @@ export class Game {
       const relief = Math.max(0, this.speed - 30) * 0.055 + (this.boostPad > 0.4 ? 0.7 : 0);
       this.tideX += (rate - relief) * step;
       if (this.tideX >= PLAYER_X - 1) {
-        this.crash('caught by the surge');
+        this.crash('surge');
         return;
       }
       this.updateTideBubbles(step);
@@ -404,7 +424,7 @@ export class Game {
     if (index !== this.biomeIndex) {
       this.biomeIndex = index;
       const biome = BIOMES[index]!;
-      this.toast(biome.name, biome.accent, 1.6);
+      this.toast(biomeName(biome, this.lang), biome.accent, 1.6);
       this.confetti(PLAYER_X + 4, this.y - 3, biome.accent, 8);
     }
   }
@@ -476,7 +496,7 @@ export class Game {
     this.score = Math.max(0, this.score - 30);
     this.tideX = Math.min(PLAYER_X - 6, this.tideX + 8);
     this.puff(PLAYER_X + 3, this.y, 14, ['~', 'o', '.'], UI.waterFoam, 3.4);
-    this.toast('SPLASH', UI.waterFoam, 1.1);
+    this.toast(copyFor(this.lang).splash, UI.waterFoam, 1.1);
   }
 
   private jump(): void {
@@ -492,7 +512,7 @@ export class Game {
   private boost(): void {
     if (this.stumble > 0) return;
     if (this.stamina < this.boostCost) {
-      this.toast('TIRED', UI.warn, 0.7);
+      this.toast(copyFor(this.lang).tired, UI.warn, 0.7);
       return;
     }
     this.stamina -= this.boostCost;
@@ -615,9 +635,9 @@ export class Game {
       this.tideX = Math.max(-40, this.tideX - (fish.golden ? 0.15 : 0.05));
       this.puff(fishX, fishY, fish.golden ? 8 : 4, ['*', '+', "'"], fish.golden ? UI.golden : UI.fish, 2.4);
       if (this.combo > 0 && this.combo % 10 === 0) {
-        this.toast(`FRENZY x${this.combo}`, UI.gold, 1.4);
+        this.toast(frenzyLine(this.lang, this.combo), UI.gold, 1.4);
       } else if (fish.golden) {
-        this.toast('GOLDEN', UI.gold, 1.1);
+        this.toast(copyFor(this.lang).golden, UI.gold, 1.1);
       }
     }
   }
@@ -652,7 +672,7 @@ export class Game {
         this.combo = 0;
         this.tideX += 3.5;
         this.puff(hx0, hTop, 12, ['*', 'x', '+'], UI.gold, 3.2);
-        this.toast('SHELL', UI.good, 1.2);
+        this.toast(copyFor(this.lang).shell, UI.good, 1.2);
         continue;
       }
       hazard.dead = true;
@@ -682,7 +702,8 @@ export class Game {
     }
     const style = bomb || sharp ? UI.warn : UI.dust;
     this.puff(x, y, bomb ? 18 : 10, bomb ? ['*', 'x', '+'] : ['.', "'", '-'], style, 3.6);
-    this.toast(bomb ? 'BOMBED' : sharp ? 'FLAT' : gull ? 'GULLED' : 'BUMP', style, 0.9);
+    const copy = copyFor(this.lang);
+    this.toast(bomb ? copy.bombed : sharp ? copy.flat : gull ? copy.gulled : copy.bump, style, 0.9);
   }
 
   private openRelics(): void {
@@ -715,7 +736,7 @@ export class Game {
     this.phase = 'running';
     this.invuln = 1.4;
     this.nextRelic = this.scroll + RELIC_SPAN;
-    this.toast(blessing.name, blessing.style, 1.6);
+    this.toast(blessingName(blessing, this.lang), blessing.style, 1.6);
     this.confetti(PLAYER_X + 4, this.y - 4, blessing.style, 14);
   }
 
@@ -1047,9 +1068,9 @@ export class Game {
         const char = line[col]!;
         if (char === ' ') continue;
         let style = body;
-        if (char === '>') style = UI.beak;
-        else if (char === '=' || char === '|') style = UI.bike;
-        else if (char === 'o') style = UI.wheel;
+        if (char === '>' || char === '~') style = UI.beak;
+        else if (char === '=' || char === '|' || char === '+') style = UI.bike;
+        else if (char === 'o' || char === 'O' || char === '@') style = UI.wheel;
         else if (char === 'x') style = UI.warn;
         canvas.put(x + col, top + row, char, style);
       }
@@ -1057,29 +1078,46 @@ export class Game {
   }
 
   private drawHud(canvas: Canvas, biome: Biome): void {
+    const copy = copyFor(this.lang);
     canvas.fillRect(0, 0, COLS, 2, ' ', undefined, UI.bg);
-    canvas.text(1, 0, 'SCORE', UI.dim, UI.bg);
-    canvas.text(7, 0, scoreText(Math.floor(this.score)), UI.label, UI.bg);
-    canvas.text(19, 0, 'BEST', UI.dim, UI.bg);
-    canvas.text(24, 0, scoreText(Math.max(highScore, Math.floor(this.score))), UI.label, UI.bg);
-    canvas.text(36, 0, 'DIST', UI.dim, UI.bg);
-    canvas.text(41, 0, distanceText(this.meters), UI.label, UI.bg);
+
+    let cursor = 1;
+    canvas.text(cursor, 0, copy.hudScore, UI.dim, UI.bg);
+    cursor += displayWidth(copy.hudScore) + 1;
+    canvas.text(cursor, 0, scoreText(Math.floor(this.score)), UI.label, UI.bg);
+    cursor += 9;
+    canvas.text(cursor, 0, copy.hudBest, UI.dim, UI.bg);
+    cursor += displayWidth(copy.hudBest) + 1;
+    canvas.text(cursor, 0, scoreText(Math.max(highScore, Math.floor(this.score))), UI.label, UI.bg);
+    cursor += 9;
+    canvas.text(cursor, 0, copy.hudDist, UI.dim, UI.bg);
+    cursor += displayWidth(copy.hudDist) + 1;
+    canvas.text(cursor, 0, distanceText(this.meters), UI.label, UI.bg);
+    cursor += 8;
 
     const multiplier = Math.max(0, this.combo);
-    canvas.text(51, 0, `x${multiplier}`, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
-    canvas.text(COLS - biome.name.length - 1, 0, biome.name, biome.accent, UI.bg);
+    canvas.text(cursor, 0, `x${multiplier}`, this.combo >= 5 ? UI.gold : UI.text, UI.bg);
+    const biomeLabel = biomeName(biome, this.lang);
+    canvas.text(COLS - displayWidth(biomeLabel) - 1, 0, biomeLabel, biome.accent, UI.bg);
 
     const tideGap = this.tideX - (PLAYER_X - 1);
     const danger = Math.max(0, Math.min(1, 1 + tideGap / 30));
     const tideBehind = Math.max(0, Math.round((PLAYER_X - 1) - this.tideX));
-    canvas.text(1, 1, 'SURGE', UI.dim, UI.bg);
-    this.drawBar(canvas, 7, 1, 12, danger, tideGap > -8 ? UI.warn : UI.waterFoam);
-    canvas.text(22, 1, ` ${pad(tideBehind, 2)}m`, tideGap > -8 ? UI.warn : UI.text, UI.bg);
+    cursor = 1;
+    canvas.text(cursor, 1, copy.hudSurge, UI.dim, UI.bg);
+    cursor += displayWidth(copy.hudSurge) + 1;
+    this.drawBar(canvas, cursor, 1, 12, danger, tideGap > -8 ? UI.warn : UI.waterFoam);
+    cursor += 14;
+    const gapText = ` ${pad(tideBehind, 2)}m`;
+    canvas.text(cursor, 1, gapText, tideGap > -8 ? UI.warn : UI.text, UI.bg);
+    cursor += displayWidth(gapText) + 2;
 
-    canvas.text(30, 1, 'STAM', UI.dim, UI.bg);
-    this.drawBar(canvas, 35, 1, 8, this.stamina / 100, this.stamina < this.boostCost ? UI.warn : UI.boost);
+    canvas.text(cursor, 1, copy.hudStamina, UI.dim, UI.bg);
+    cursor += displayWidth(copy.hudStamina) + 1;
+    this.drawBar(canvas, cursor, 1, 8, this.stamina / 100, this.stamina < this.boostCost ? UI.warn : UI.boost);
+    cursor += 10;
     if (this.shields > 0) {
-      canvas.text(46, 1, '#'.repeat(this.shields), UI.good, UI.bg);
+      canvas.text(cursor, 1, '#'.repeat(this.shields), UI.good, UI.bg);
     }
 
     const relicDistance = Math.max(0, Math.ceil((this.nextRelic - this.scroll) * METERS_PER_UNIT));
@@ -1087,18 +1125,20 @@ export class Game {
       this.phase === 'over'
         ? ''
         : this.phase === 'blessing'
-          ? 'PICK'
-          : `RELIC ${pad(relicDistance, 3)}m`;
-    if (relicText) canvas.text(COLS - relicText.length - 1, 1, relicText, UI.gold, UI.bg);
+          ? copy.hudPick
+          : `${copy.hudRelic} ${pad(relicDistance, 3)}m`;
+    if (relicText) {
+      canvas.text(COLS - displayWidth(relicText) - 1, 1, relicText, UI.gold, UI.bg);
+    }
 
     const footer =
       this.phase === 'ready'
-        ? 'SPACE start / C colour / Q quit'
+        ? copy.footerReady
         : this.phase === 'blessing'
-          ? '1 / 2 / 3'
+          ? copy.footerBlessing
           : this.phase === 'over'
-            ? 'SPACE retry / Q quit'
-            : 'SPACE jump / D boost / S dive / Q quit';
+            ? copy.footerOver
+            : copy.footerRunning;
     canvas.center(FOOTER, footer, UI.dim, UI.panelDeep);
   }
 
@@ -1144,23 +1184,26 @@ export class Game {
   }
 
   private drawReady(canvas: Canvas): void {
+    const copy = copyFor(this.lang);
     const width = 44;
     const height = 11;
     const x = Math.floor((COLS - width) / 2);
     const y = 5;
     this.panel(canvas, x, y, width, height, UI.border, UI.panel);
     canvas.text(x + 3, y + 2, "PELICAN'T RIDE", UI.accent, UI.panel);
-    canvas.text(x + 3, y + 3, 'INFINITE FLOW', UI.gold, UI.panel);
-    canvas.text(x + 3, y + 5, 'SINGLE PLAYER', UI.label, UI.panel);
-    canvas.text(x + 3, y + 6, 'PRESS SPACE TO START', UI.good, UI.panel);
-    canvas.text(x + 3, y + 8, 'SPACE jump / D boost / S dive', UI.dim, UI.panel);
+    canvas.text(x + 3, y + 3, copy.readySub, UI.gold, UI.panel);
+    canvas.text(x + 3, y + 5, copy.readyStart, UI.good, UI.panel);
+    canvas.text(x + 3, y + 6, languageLine(this.lang), UI.label, UI.panel);
+    canvas.text(x + 3, y + 8, copy.readyControls, UI.dim, UI.panel);
+    canvas.text(x + 3, y + 9, copy.readyKeys, UI.dim, UI.panel);
   }
 
   private drawBlessing(canvas: Canvas): void {
     // A clean curtain, so the choice is readable at any terrain height and the
     // ride literally waits for the player.
+    const copy = copyFor(this.lang);
     canvas.fillRect(0, VIEW_TOP, COLS, FOOTER - VIEW_TOP, ' ', undefined, UI.bg);
-    canvas.center(4, 'PICK A RELIC', UI.accent, UI.bg);
+    canvas.center(4, copy.pickRelic, UI.accent, UI.bg);
 
     const width = 22;
     const height = 6;
@@ -1171,38 +1214,58 @@ export class Game {
       const blessing = this.offers[i]!;
       const x = startX + i * (width + 2);
       this.panel(canvas, x, y, width, height, blessing.style, UI.panelDeep);
-      canvas.text(x + 2, y + 1, blessing.tag, blessing.style, UI.panelDeep);
+      canvas.text(x + 2, y + 1, blessingTag(blessing, this.lang), blessing.style, UI.panelDeep);
       canvas.text(x + width - 5, y + 1, `[${i + 1}]`, UI.gold, UI.panelDeep);
-      canvas.text(x + 2, y + 2, blessing.name, blessing.style, UI.panelDeep);
-      canvas.text(x + 2, y + 3, blessing.blurb, UI.text, UI.panelDeep);
+      canvas.text(x + 2, y + 2, blessingName(blessing, this.lang), blessing.style, UI.panelDeep);
+      canvas.text(x + 2, y + 3, blessingBlurb(blessing, this.lang), UI.text, UI.panelDeep);
       const owned = this.owned.get(blessing.id) ?? 0;
       const level = `x${owned}/${blessing.max}`;
-      canvas.text(x + width - 2 - level.length, y + 4, level, UI.dim, UI.panelDeep);
+      canvas.text(x + width - 2 - displayWidth(level), y + 4, level, UI.dim, UI.panelDeep);
     }
   }
 
   private drawOver(canvas: Canvas): void {
+    const copy = copyFor(this.lang);
     const width = 42;
     const height = 10;
     const x = Math.floor((COLS - width) / 2);
     const y = 6;
-    const centerIn = (text: string): number => x + Math.max(1, Math.floor((width - text.length) / 2));
+    const centerIn = (text: string): number =>
+      x + Math.max(1, Math.floor((width - displayWidth(text)) / 2));
     this.panel(canvas, x, y, width, height, UI.borderHot, UI.panel);
-    canvas.text(centerIn('WIPEOUT'), y + 2, 'WIPEOUT', UI.warn, UI.panel);
-    const cause = truncate(this.cause, width - 4);
+    canvas.text(centerIn(copy.overTitle), y + 2, copy.overTitle, UI.warn, UI.panel);
+    const cause = truncate(this.cause === 'surge' ? copy.overCause : this.cause, width - 4);
     canvas.text(centerIn(cause), y + 3, cause, UI.text, UI.panel);
-    canvas.text(x + 3, y + 5, `DIST ${distanceText(this.meters)} / SCORE ${scoreText(Math.floor(this.score))}`, UI.label, UI.panel);
-    canvas.text(x + 3, y + 6, `FISH ${pad(this.fish, 3)} / COMBO x${pad(this.maxCombo, 2)} / HITS ${pad(this.hits, 2)}`, UI.text, UI.panel);
-    canvas.text(x + 3, y + 7, `BEST ${scoreText(Math.max(highScore, Math.floor(this.score)))} / ${distanceText(bestDistance)}`, UI.dim, UI.panel);
-    const again = '[SPACE] RIDE AGAIN';
-    canvas.text(centerIn(again), y + 8, again, UI.good, UI.panel);
+    canvas.text(
+      x + 3,
+      y + 5,
+      `${copy.statDist} ${distanceText(this.meters)} / ${copy.statScore} ${scoreText(Math.floor(this.score))}`,
+      UI.label,
+      UI.panel,
+    );
+    canvas.text(
+      x + 3,
+      y + 6,
+      `${copy.statFish} ${pad(this.fish, 3)} / ${copy.statCombo} x${pad(this.maxCombo, 2)} / ${copy.statHits} ${pad(this.hits, 2)}`,
+      UI.text,
+      UI.panel,
+    );
+    canvas.text(
+      x + 3,
+      y + 7,
+      `${copy.statBest} ${scoreText(Math.max(highScore, Math.floor(this.score)))} / ${distanceText(bestDistance)}`,
+      UI.dim,
+      UI.panel,
+    );
+    canvas.text(centerIn(copy.again), y + 8, copy.again, UI.good, UI.panel);
   }
 
   private drawToast(canvas: Canvas): void {
     if (!this.toastState) return;
     const text = truncate(this.toastState.text, COLS - 8);
-    const x = Math.max(1, Math.floor((COLS - text.length) / 2));
-    canvas.fillRect(x - 2, VIEW_TOP, text.length + 4, 1, ' ', undefined, UI.panelDeep);
+    const textWidth = displayWidth(text);
+    const x = Math.max(1, Math.floor((COLS - textWidth) / 2));
+    canvas.fillRect(x - 2, VIEW_TOP, textWidth + 4, 1, ' ', undefined, UI.panelDeep);
     canvas.text(x, VIEW_TOP, text, this.toastState.style, UI.panelDeep);
   }
 }
@@ -1224,5 +1287,14 @@ function distanceText(value: number): string {
 }
 
 function truncate(value: string, width: number): string {
-  return value.length <= width ? value : value.slice(0, Math.max(0, width - 1)) + '~';
+  if (displayWidth(value) <= width) return value;
+  let out = '';
+  let used = 0;
+  for (const char of value) {
+    const charCols = charWidth(char);
+    if (used + charCols > width - 1) break;
+    out += char;
+    used += charCols;
+  }
+  return `${out}~`;
 }

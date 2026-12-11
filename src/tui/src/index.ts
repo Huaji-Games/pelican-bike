@@ -1,4 +1,5 @@
 import { startTuiServer } from './telnet';
+import type { Lang } from './i18n';
 
 function readPort(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === '') return 2333;
@@ -9,10 +10,16 @@ function readPort(raw: string | undefined): number {
   return value;
 }
 
+function readLang(raw: string | undefined): Lang {
+  const value = raw?.trim().toLowerCase();
+  return value === 'en' || value === 'zh' ? value : 'zh';
+}
+
 const port = readPort(process.env.TUI_PORT);
 const host = process.env.TUI_HOST?.trim() || '0.0.0.0';
+const lang = readLang(process.env.TUI_LANG);
 
-const tui = startTuiServer({ port, host });
+const tui = startTuiServer({ port, host, lang });
 
 const shutdown = (signal: string): void => {
   console.log(`[tui] ${signal}, shutting down`);

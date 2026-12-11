@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { Simulation } from '../src/backend/src/game/simulation';
 import { createMatchStats, recordMatchStats, pickHighlight } from '../src/frontend/src/lib/game/highlights';
 import { Game, COLS, ROWS } from '../src/tui/src/game';
+import { displayWidth } from '../src/tui/src/screen';
 import { startTuiServer } from '../src/tui/src/telnet';
 
 test('result stats use authoritative jumpCount even when the beak pulse is not sampled', () => {
@@ -23,19 +24,20 @@ test('result stats use authoritative jumpCount even when the beak pulse is not s
 });
 
 test('the terminal runner starts, jumps, and restarts with an 80 by 24 frame', () => {
-  const game = new Game();
+  const game = new Game(1, { lang: 'en' });
   assert.match(game.render().join('\n'), /PRESS SPACE TO START/);
   game.press('jump'); game.tick(.1);
   assert.doesNotMatch(game.render().join('\n'), /PRESS SPACE TO START/);
   const standing = game.render().join('\n'); game.press('jump'); game.tick(.1);
   assert.notEqual(game.render().join('\n'), standing);
   game.press('restart'); const frame = game.render();
-  assert.equal(frame.length, ROWS); assert.ok(frame.every(row => row.length === COLS));
+  assert.equal(frame.length, ROWS); assert.ok(frame.every(row => displayWidth(row) === COLS));
   assert.match(frame[0]!, /SCORE 000000/);
+  assert.doesNotMatch(frame.join('\n'), /SINGLE PLAYER/);
 });
 
 test('telnet clients receive the game screen and can quit cleanly', async () => {
-  const tui = startTuiServer({ port: 0, host: '127.0.0.1' });
+  const tui = startTuiServer({ port: 0, host: '127.0.0.1', lang: 'en' });
   await once(tui.server, 'listening');
   const address = tui.server.address(); assert.ok(address && typeof address !== 'string');
   const socket = net.connect(address.port, '127.0.0.1');
@@ -46,7 +48,7 @@ test('telnet clients receive the game screen and can quit cleanly', async () => 
       socket.on('error', reject);
       socket.on('data', data => { received += data.toString('latin1'); if (received.includes('PRESS SPACE TO START')) { clearTimeout(timeout); resolve(); } });
     });
-    assert.match(received, /SINGLE PLAYER/);
+    assert.doesNotMatch(received, /SINGLE PLAYER/);
     const ended = once(socket, 'end'); socket.write('q'); await ended;
     assert.match(received, /Thanks for riding!/);
   } finally {
