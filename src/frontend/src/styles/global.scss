@@ -724,6 +724,134 @@ a {
   }
 }
 
+/* ---------- touch / phone layout ----------
+   A phone has no keyboard and no room for small tap targets, so the controls
+   become a full-screen gesture surface (see Controls.svelte) and the HUD is
+   stripped back to the numbers worth reading at arm's length. Everything here
+   is keyed off the class the game page sets, not a width query, because the
+   logical width of a rotated phone is the long edge. */
+.touch-ui {
+  .hud {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  .hud-top {
+    /* Rider card left, exit right, course strip in the gap between them. The
+       strip used to take its own full-width row underneath, where it covered
+       the middle of the course - the one place the player is actually looking.
+       Sitting between the two corner controls keeps it out of the way. */
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'rider track actions';
+    gap: 8px;
+    align-items: center;
+  }
+
+  .track-strip {
+    justify-self: stretch;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 12px;
+  }
+
+  .track-bar {
+    height: 26px;
+  }
+
+  .track-cap {
+    width: 18px;
+    height: 18px;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .rider-card {
+    gap: 10px;
+    padding: 8px 14px 8px 8px;
+  }
+
+  .rider-role {
+    min-width: 42px;
+    height: 42px;
+    font-size: 18px;
+  }
+
+  .rider-stat {
+    font-size: 13px;
+
+    b {
+      font-size: 24px;
+    }
+  }
+
+  .icon-btn {
+    width: 50px;
+    height: 50px;
+
+    svg {
+      width: 23px;
+      height: 23px;
+    }
+  }
+
+  /* The bottom row exists only for status now: the controls are the whole
+     screen, painted behind this. */
+  .hud-bottom {
+    align-items: flex-end;
+    pointer-events: none;
+  }
+
+  /* The rider's own state ("grounded", avalanche distance, jump readiness) is
+     what they act on, so it keeps the bottom-left corner at full size. */
+  .hud-left {
+    gap: 7px;
+    max-width: 58%;
+  }
+
+  .status-pill {
+    padding: 9px 14px;
+    font-size: 14px;
+  }
+
+  /* Teammate pills are reference information, not something the rider acts on
+     mid-ride, so they are tucked into the bottom-right corner and shrunk. Screen
+     area is scarce on a phone; the two important readouts win the space. */
+  .hud-bottom .mate-pills {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    justify-content: flex-end;
+    max-width: 44%;
+  }
+
+  .mate-pill {
+    padding: 4px 10px 4px 4px;
+    font-size: 12px;
+  }
+
+  .mate-key {
+    min-width: 24px;
+    height: 23px;
+    font-size: 11px;
+  }
+
+  .mate-name {
+    max-width: 74px;
+  }
+
+  .lean-track {
+    width: 130px;
+    height: 10px;
+  }
+
+  .controls {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .track-fill,
   .track-chase,

@@ -34,6 +34,11 @@ export class Scenery {
 
   get biomeKind(): Biome { return this.biome; }
 
+  /** Rebuild the backdrop. Used when the camera zoom changes. */
+  redraw(): void {
+    this.draw();
+  }
+
   update(_progress: number, cameraX: number, dt: number): void {
     for(const loop of this.loops)loop.update(dt);
     for (const layer of this.movers) {
@@ -46,10 +51,15 @@ export class Scenery {
     this.loops=[];
     this.background?.destroy(true);
     this.movers = [];
-    const w = this.width = Math.max(320, this.scene.scale.width);
-    const h = Math.max(240, this.scene.scale.height);
+    // The backdrop is drawn in canvas pixels, not world units, so it must undo
+    // the camera zoom to keep filling the screen. A phone runs the camera at a
+    // zoom below 1 to widen the view; without this compensation the sky and sea
+    // would shrink and leave bare canvas at the edges.
+    const zoom = this.scene.cameras.main.zoom || 1;
+    const w = this.width = Math.max(320, this.scene.scale.width / zoom);
+    const h = Math.max(240, this.scene.scale.height / zoom);
     // One container, one theme: a course never changes its backdrop mid-run.
-    this.background = this.scene.add.container(0, 0).setDepth(-30).setScrollFactor(0);
+    this.background = this.scene.add.container(0, 0).setDepth(-30).setScrollFactor(0).setScale(zoom);
     if (this.biome === 'beach') this.drawBeach(w, h);
     else this.drawForest(w, h);
   }

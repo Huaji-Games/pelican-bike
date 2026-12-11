@@ -9,12 +9,23 @@
   import { getSocket } from '#lib/net/socket.ts';
   import { courseMap, finish, leaveRoom, nextCourse, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
   import { syncThemeColor } from '#lib/theme.ts';
+  import { createViewport } from '#lib/ui/viewport.svelte.ts';
+  import { shellSize, shellTransform } from '#lib/ui/viewport.ts';
 
   let container = $state<HTMLDivElement | null>(null);
   let map = $state<GameMap | null>(null);
   let mapError = $state<string | null>(null);
   let seq = 0;
   let game: import('phaser').Game | null = null;
+
+  const viewport = createViewport();
+  const view = $derived(viewport.current);
+  const rotated = $derived(view.mode === 'rotated');
+  // The shell is laid out in *logical* pixels: on a portrait phone that is the
+  // device's long edge across, so the course gets the widest possible view
+  // without asking the player to unlock their rotation setting.
+  const shell = $derived(shellSize(view));
+  const transform = $derived(shellTransform(view));
 
   // Flavour numbers for the result card, derived from the snapshot stream.
   const stats = $state(createMatchStats());
@@ -50,7 +61,11 @@
   onMount(() => {
     // Match the mobile browser chrome to the bright game sky.
     const restoreTheme = syncThemeColor('--c-theme-game');
-    return () => restoreTheme();
+    const stopViewport = viewport.start();
+    return () => {
+      stopViewport();
+      restoreTheme();
+    };
   });
 
   // Load whatever course the room has selected. It changes when the room moves
@@ -88,6 +103,9 @@
   });
 
   $effect(() => {
+    // Only the map and the container identity matter here. The shell size is
+    // read once at creation and then applied through Phaser's own resize on
+    // every viewport change, so rotating a phone never tears down the scene.
     const currentMap = map;
     const parent = container;
     if (!currentMap || !parent) return;
@@ -101,20 +119,24 @@
         ]);
         if (disposed) return;
 
+        const initial = get(snapshot);
+        const startSize = untrack(() => shell);
         const instance = new Phaser.Game({
           type: Phaser.AUTO,
           parent,
           transparent: true,
           scale: {
             mode: Phaser.Scale.RESIZE,
-            width: window.innerWidth,
-            height: window.innerHeight,
+            // Phaser reads its own canvas size, which lives inside the rotated
+            // shell: use the logical size, not window.innerWidth/innerHeight,
+            // or the scene would render sideways and be clipped on a phone.
+            width: startSize.width,
+            height: startSize.height,
           },
           render: { antialias: true },
           scene: [GameScene],
         });
         instance.registry.set('map', currentMap);
-        const initial = get(snapshot);
         if (initial) instance.registry.set('snapshot', initial);
         game = instance;
         // Expose the running game for debugging and automated visual checks.
@@ -133,39 +155,69 @@
     };
   });
 
+  // Keep the canvas in step with the logical shell size. Phaser's RESIZE mode
+  // follows the parent element, but the parent only changes size when the shell
+  // does, so an explicit resize here is both cheap and exact.
+  $effect(() => {
+    const size = shell;
+    const instance = game;
+    if (!instance) return;
+    instance.scale.resize(size.width, size.height);
+  });
+
   function send(action: InputAction, pressed: boolean): void {
     seq += 1;
     getSocket().emit('game:input', { seq, action, pressed });
   }
 </script>
 
-<div class="game-page">
-  <div class="game-canvas" bind:this={container}></div>
+<div class="game-shell" class:rotated style:--shell-w="{shell.width}px" style:--shell-h="{shell.height}px" style:transform={transform}>
+  <div class="game-page" class:touch-ui={view.isPhone}>
+    <div class="game-canvas" bind:this={container}></div>
 
-  {#if mapError}
-    <div class="game-error">
-      <div class="error-card">
-        <p class="subtle">{mapError}</p>
-        <button class="btn btn-ghost" use:press onclick={() => goto('/lobby')}>返回大厅</button>
+    {#if mapError}
+      <div class="game-error">
+        <div class="error-card">
+          <p class="subtle">{mapError}</p>
+          <button class="btn btn-ghost" use:press onclick={() => goto('/lobby')}>返回大厅</button>
+        </div>
       </div>
-    </div>
-  {/if}
+    {/if}
 
-  <Hud onAction={send} />
+    <Hud onAction={send} touch={view.isPhone} {rotated} />
 
-  {#if $finish}
-    <ResultModal
-      finish={$finish}
-      room={$room}
-      {highlight}
-      onRematch={playAgain}
-      onNext={playNext}
-      onHome={goHome}
-    />
-  {/if}
+    {#if $finish}
+      <ResultModal
+        finish={$finish}
+        room={$room}
+        {highlight}
+        onRematch={playAgain}
+        onNext={playNext}
+        onHome={goHome}
+      />
+    {/if}
+  </div>
 </div>
 
 <style lang="scss">
+  /* The shell is what gets rotated on a portrait phone. In landscape it is a
+     plain full-viewport box; when rotated its size is the logical long-edge by
+     short-edge box and the transform turns it to face the player. */
+  .game-shell {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    transform-origin: top left;
+
+    &.rotated {
+      width: var(--shell-w);
+      height: var(--shell-h);
+    }
+  }
+
   .game-error {
     position: absolute;
     inset: 0;

@@ -19,7 +19,15 @@
 
   let {
     onAction,
-  }: { onAction: (action: InputAction, pressed: boolean) => void } = $props();
+    touch = false,
+    rotated = false,
+  }: {
+    onAction: (action: InputAction, pressed: boolean) => void;
+    /** Use the full-screen gesture controls instead of keycap buttons. */
+    touch?: boolean;
+    /** True when the game shell is rotated 90 degrees on a portrait phone. */
+    rotated?: boolean;
+  } = $props();
 
   let remaining = $state(0);
 
@@ -193,7 +201,7 @@
         </div>
       </div>
 
-      <Controls role={role} canJump={bike?.canJump ?? false} disabled={currentRoom.phase !== 'playing' || !$connected} {jumpLabel} {onAction} />
+      <Controls role={role} canJump={bike?.canJump ?? false} disabled={currentRoom.phase !== 'playing' || !$connected} {jumpLabel} {touch} {rotated} {onAction} />
     </div>
 
     {#if currentRoom.phase === 'countdown'}

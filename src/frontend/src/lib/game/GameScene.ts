@@ -3,7 +3,8 @@ import type { BikeSnapshot, GameMap, GameSnapshot } from '@pelicant/shared';
 import { getSocket } from '../net/socket';
 import { Scenery } from './Scenery';
 import { Chaser } from './Chaser';
-import {RegionalObstacles} from './RegionalObstacles';
+import { RegionalObstacles } from './RegionalObstacles';
+import { viewZoom } from '../ui/viewport';
 
 const C = {
   ink: 0x0f1e36,
@@ -145,6 +146,13 @@ export class GameScene extends Phaser.Scene {
 
     this.chaser = new Chaser(this, this.map);
     this.cameras.main.setBounds(0, -400, this.map.finishX + 900, 1600);
+    // The canvas is resized whenever the shell changes (rotating a phone, or a
+    // window drag), and the field of view has to follow it.
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.applyViewScale, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.applyViewScale, this);
+    });
+    this.applyViewScale();
 
     getSocket().on('game:state', this.onState);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -156,6 +164,27 @@ export class GameScene extends Phaser.Scene {
       this.curr = initial;
       this.receivedAt = performance.now();
     }
+  }
+
+  /**
+   * Zoom the camera so a short viewport still shows a useful slice of course.
+   *
+   * `cam.zoom` scales the world, so dividing the canvas height by the target
+   * height gives the fraction to shrink by. Values above 1 are clamped away: a
+   * tall window must keep the tight desktop framing rather than zooming in, and
+   * an unbounded zoom-out would eventually show the map edges.
+   */
+  private applyViewScale(): void {
+    const cam = this.cameras.main;
+    // Height can be 0 during the first resize event, before Phaser has measured
+    // the canvas: dividing would give a zero zoom and blank the scene.
+    if (cam.height <= 0) return;
+    const zoom = viewZoom(cam.height);
+    if (Math.abs(cam.zoom - zoom) <= 0.001) return;
+    cam.setZoom(zoom);
+    // The backdrop is painted in canvas pixels and counter-scales itself from
+    // the camera zoom, so it has to be rebuilt whenever the zoom changes.
+    this.scenery?.redraw();
   }
 
   update(time: number, delta: number): void {
@@ -182,9 +211,15 @@ export class GameScene extends Phaser.Scene {
     }
     this.clearDeathFrame();
 
-    const targetX = pose.x - cam.width * 0.36;
-    const targetY = pose.y - cam.height * 0.56;
-    const maxX = Math.max(0, this.map.finishX + 900 - cam.width);
+    // Camera framing is expressed in *visible world units*, which are the canvas
+    // size divided by the zoom. At zoom 1 on a desktop that is the same as
+    // before; on a phone the zoom is below 1, so more course fits and the bike
+    // sits at the same fraction of the screen rather than filling it.
+    const viewW = cam.width / cam.zoom;
+    const viewH = cam.height / cam.zoom;
+    const targetX = pose.x - viewW * 0.36;
+    const targetY = pose.y - viewH * 0.56;
+    const maxX = Math.max(0, this.map.finishX + 900 - viewW);
     cam.scrollX += (Phaser.Math.Clamp(targetX, 0, maxX) - cam.scrollX) * 0.12;
     cam.scrollY += (Phaser.Math.Clamp(targetY, -360, 760) - cam.scrollY) * 0.08;
     this.scenery.update((pose.x - this.map.spawn.x) / (this.map.finishX - this.map.spawn.x), cam.scrollX, delta);
@@ -218,6 +253,10 @@ export class GameScene extends Phaser.Scene {
     }
     this.deathText.setVisible(true);
     const cam = this.cameras.main;
+    // `setScrollFactor(0)` pins the label to the camera, but the camera zoom
+    // still scales it. Undo the zoom so the death message stays a readable size
+    // on a phone, where the camera is deliberately zoomed out.
+    this.deathText.setScale(1 / cam.zoom);
     this.deathText.setPosition(cam.width / 2, cam.height * 0.2);
   }
 
