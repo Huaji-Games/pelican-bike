@@ -63,6 +63,10 @@ export interface PhysicsConfig {
    *  px per physics step. Big enough that the throw reads as a real explosion. */
   bombBlastSpeed: number;
   bombBlastLift: number;
+  /** Angular velocity given to the whole rig by a blast, in radians per physics
+   *  step. A bomb should send the pelican cartwheeling, not just shove it.
+   *  Positive tumbles nose-down, the direction of travel. */
+  bombBlastSpin: number;
   /** How long the explosion flight lasts before the bike is declared dead and
    *  snaps back. During this window normal crash checks are suspended. */
   bombBlastMs: number;
@@ -119,9 +123,10 @@ export const PHYSICS: PhysicsConfig = {
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,
-  bombBlastSpeed: 18,
-  bombBlastLift: 9,
-  bombBlastMs: 700,
+  bombBlastSpeed: 30,
+  bombBlastLift: 14,
+  bombBlastSpin: .5,
+  bombBlastMs: 850,
   deathHoldMs: 1000,
   respawnBackoff: 600,
   killY: 1000,

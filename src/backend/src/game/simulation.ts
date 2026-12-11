@@ -142,10 +142,10 @@ export class Simulation {
       this.blastMs = Math.max(0, this.blastMs - ms);
       this.updateBodyLean(input.lean, false, dt);
       Engine.update(this.engine, ms);
-      Body.setAngularVelocity(
-        this.chassis,
-        clamp(this.chassis.angularVelocity, -this.config.airMaxPitchRate, this.config.airMaxPitchRate),
-      );
+      // The blast only hands the rig a spin once, in detonate(). From then on
+      // the wheel axles and air drag bleed it off naturally, so the tumble slows
+      // down the way a real thrown object would. Nothing is re-applied here: the
+      // flight simply runs until the timer expires.
       if (this.blastMs === 0) this.detached = false;
       return;
     }
@@ -174,14 +174,19 @@ export class Simulation {
 
     Engine.update(this.engine, ms);
     this.updateHazards();
-    // The airborne cap only bites when a lean is held through the whole flight.
-    // It keeps the arc readable instead of letting the pitch run into a flip,
-    // while a normal lean-and-release still trims the landing angle.
-    const pitchCap = this.isGrounded() ? this.config.maxAngularSpeed / 60 : this.config.airMaxPitchRate;
-    Body.setAngularVelocity(
-      this.chassis,
-      clamp(this.chassis.angularVelocity, -pitchCap, pitchCap),
-    );
+    // A blast that started this tick already set its own spin, so leave it
+    // alone: the airborne cap exists to stop a held lean from flipping the
+    // bike, and would otherwise erase the explosion on its very first frame.
+    if (this.blastMs === 0) {
+      // The airborne cap only bites when a lean is held through the whole flight.
+      // It keeps the arc readable instead of letting the pitch run into a flip,
+      // while a normal lean-and-release still trims the landing angle.
+      const pitchCap = this.isGrounded() ? this.config.maxAngularSpeed / 60 : this.config.airMaxPitchRate;
+      Body.setAngularVelocity(
+        this.chassis,
+        clamp(this.chassis.angularVelocity, -pitchCap, pitchCap),
+      );
+    }
 
     this.furthestProgress = Math.max(this.furthestProgress, this.progress());
 
@@ -414,9 +419,23 @@ export class Simulation {
         y: body.velocity.y - this.config.bombBlastLift,
       });
     }
-    Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + .25);
+    // Send the rig cartwheeling. The spin follows the throw direction so a bike
+    // hit from behind tumbles forwards (nose over the bars) and one caught on the
+    // far side tumbles backwards, which reads as a real blast rather than a
+    // teleport with a puff of smoke. This is a single impulse: the axles and air
+    // drag bleed it off over the flight, so the tumble slows down naturally.
+    const spin = this.config.bombBlastSpin * (awayX >= 0 ? 1 : -1);
+    Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + spin);
+    for (const wheel of [this.rear, this.front]) {
+      Body.setAngularVelocity(wheel, wheel.angularVelocity + spin);
+    }
     this.detached = true;
     this.blastMs = this.config.bombBlastMs;
+    // A bomb is explicitly not a death. Keep the crash checks off for a moment
+    // after the flight so landing upside down from the tumble is not read as an
+    // overturned bike - the team has already paid with distance and control.
+    this.tippedForMs = 0;
+    this.resetGuardMs = this.config.bombBlastMs + this.config.crashDelayMs;
   }
 
   private wheelGrounded(wheel: Matter.Body): boolean {

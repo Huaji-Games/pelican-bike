@@ -62,6 +62,31 @@ test('a bomb throws the bike but never counts as a death', t => {
   assert.equal(s.snapshot('m',0,'playing').bike.lastCrashReason, null);
 });
 
+test('a blast sends the pelican tumbling, not just sliding', t => {
+  // A bomb should visibly cartwheel the rig: the throw is strong and the blast
+  // hands over real angular velocity, which then bleeds off on its own.
+  const s = rideIn(t, [bomb]);
+  let boomX = 0, peakSpin = 0, rolled = 0;
+  let detonated = false;
+  let prevAngle = s.chassis.angle;
+  for (let i=0;i<400;i++) {
+    const before = s.blastMs;
+    s.step({...idle,pedal:true},1/60);
+    if (!detonated && before === 0 && s.blastMs > 0) {
+      detonated = true; boomX = s.chassis.position.x; prevAngle = s.chassis.angle;
+      peakSpin = Math.abs(s.chassis.angularVelocity);
+    } else if (detonated && s.blastMs > 0) {
+      peakSpin = Math.max(peakSpin, Math.abs(s.chassis.angularVelocity));
+      rolled += s.chassis.angle - prevAngle;
+      prevAngle = s.chassis.angle;
+    }
+  }
+  const thrown = Math.abs(s.chassis.position.x - boomX);
+  assert.ok(peakSpin > .2, `the blast must spin the rig, peak was ${peakSpin.toFixed(3)} rad/step`);
+  assert.ok(Math.abs(rolled) > 0.6, `the tumble must be visible, rolled ${(rolled*180/Math.PI).toFixed(0)}deg`);
+  assert.ok(thrown > 400, `the blast must throw the bike clear, moved ${thrown.toFixed(0)}px`);
+});
+
 test('a death freezes the wreck, then respawns just behind it', t => {
   const s:any = rideIn(t, [spikes]);
   let diedAt = -1;
