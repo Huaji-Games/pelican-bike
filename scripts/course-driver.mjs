@@ -4,8 +4,15 @@ export function jumpTargets(map){
   // Aim early enough that the jump window is wide: at 400px/s the bike covers
   // ~7px per frame, so a 45px window is only about six frames and a single
   // missed frame left the bike driving into the obstacle and stalling against it.
-  const obstacleLead = (o) => o.width + 190 + (o.type === 'thorns' ? 40 : 0);
-  return [...gaps,...map.obstacles.map(o=>o.x-obstacleLead(o))].sort((a,b)=>a-b);
+  //
+  // `obstacle.x` is the near (left) edge, so the lead must NOT subtract the
+  // obstacle width: doing that made wide spike beds trigger a jump far too
+  // early, and the bike landed inside the bed instead of past it. Take off a
+  // fixed distance before the near edge instead. At cruise the hop covers
+  // ~360-420px and the bike is ~80px long, so 120px clears the front wheel at
+  // launch while the rear wheel still clears beds up to ~190px wide.
+  const obstacleLead = 120;
+  return [...gaps,...map.obstacles.map(o=>o.x-obstacleLead)].sort((a,b)=>a-b);
 }
 
 export function shouldPedal(map,bike){
