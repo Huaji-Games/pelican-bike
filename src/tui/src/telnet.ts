@@ -1,12 +1,15 @@
 import net from 'node:net';
-import { Game } from './game';
+import { Game, ROWS } from './game';
 
 const MAX_CONNECTIONS = 24;
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+// 15 fps keeps telnet bandwidth sane while still feeling alive. The simulation
+// is time-based, so a slow client never changes physics.
 const FRAME_MS = 1000 / 15;
 
-const ENTER_SCREEN = '\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H';
-const LEAVE_SCREEN = '\x1b[0m\x1b[?25h\x1b[?1049l';
+// Disable line wrap: every row is exactly 80 cells and gets rewritten in place.
+const ENTER_SCREEN = '\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J\x1b[H';
+const LEAVE_SCREEN = '\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l';
 
 export interface TuiServerOptions {
   port: number;
@@ -65,13 +68,14 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
 
   const paint = (): void => {
     if (closed) return;
-    const lines = game.render();
+    const lines = game.colourEnabled ? game.renderAnsi() : game.render();
     let output = '';
     for (let row = 0; row < lines.length; row += 1) {
-      const line = lines[row]!.replace(/\s+$/, '');
-      if (line === previous[row]) continue;
-      previous[row] = line;
-      output += `\x1b[${row + 1};1H${line}\x1b[K`;
+      if (lines[row] === previous[row]) continue;
+      previous[row] = lines[row]!;
+      // Full-width rows, wrap disabled: no erase-to-end needed and no risk of
+      // eating the last column after the cursor clamps at 80.
+      output += `\x1b[${row + 1};1H${lines[row]}`;
     }
     if (output) socket.write(output);
   };
@@ -100,15 +104,39 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
 
   socket.on('data', (chunk) => {
     lastInput = Date.now();
-    const text = stripTelnet(chunk).toString('latin1');
-    // Arrow up in normal and application cursor mode.
-    for (const key of text.replace(/\x1b\[A|\x1bOA/g, ' ')) {
+    const text = stripTelnet(chunk)
+      .toString('latin1')
+      // Map cursor keys to the same letters before the character loop.
+      .replace(/\x1b\[A|\x1bOA/g, 'w')
+      .replace(/\x1b\[B|\x1bOB/g, 's')
+      .replace(/\x1b\[C|\x1bOC/g, 'd')
+      .replace(/\x1b\[D|\x1bOD/g, 'a');
+
+    for (const key of text) {
       if (key === 'q' || key === 'Q' || key === '\x03') {
         quit();
         return;
       }
       if (key === 'r' || key === 'R') {
         game.press('restart');
+        continue;
+      }
+      if (key === 'c' || key === 'C') {
+        game.press('color');
+        // Force a full repaint after switching between plain and ANSI frames.
+        previous = [];
+        continue;
+      }
+      if (key === '1') {
+        game.press('choose1');
+        continue;
+      }
+      if (key === '2') {
+        game.press('choose2');
+        continue;
+      }
+      if (key === '3') {
+        game.press('choose3');
         continue;
       }
       if (
@@ -121,6 +149,14 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
         key === '\n'
       ) {
         game.press('jump');
+        continue;
+      }
+      if (key === 'd' || key === 'D' || key === 'l' || key === 'L') {
+        game.press('boost');
+        continue;
+      }
+      if (key === 's' || key === 'S' || key === 'j' || key === 'J') {
+        game.press('tuck');
       }
     }
   });
@@ -128,6 +164,8 @@ function handleConnection(socket: net.Socket, sockets: Set<net.Socket>): void {
   socket.on('error', cleanup);
   socket.on('close', cleanup);
 
+  // A first full frame so the screen is never blank while waiting for a tick.
+  previous = new Array<string>(ROWS).fill('');
   paint();
 }
 
