@@ -29,20 +29,23 @@ module.exports = {
       },
     },
     {
-      // Single-player telnet game served on its own port. Kept as a separate
-      // process so a TUI crash can never take the multiplayer server down.
+      // Single-player telnet game served on its own port. The TUI is a
+      // self-contained Go binary, kept as a separate process so a TUI crash
+      // can never take the multiplayer server down.
       name: 'pelicant-tui',
       cwd: root,
-      script: 'src/tui/dist/index.js',
-      interpreter: 'node',
+      script: 'src/tui/dist/pelicant-tui',
+      interpreter: 'none',
       exec_mode: 'fork',
       instances: 1,
       autorestart: true,
       max_memory_restart: '256M',
+      kill_timeout: 4000,
       env: {
         NODE_ENV: 'production',
         TUI_HOST: process.env.TUI_HOST || '0.0.0.0',
         TUI_PORT: process.env.TUI_PORT || '2333',
+        TUI_LANG: process.env.TUI_LANG || 'zh',
       },
     },
   ],

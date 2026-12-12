@@ -19,6 +19,8 @@ env:
   APP_PORT: ${{ vars.DEPLOY_PORT || '3210' }}
   APP_HOST: ${{ vars.DEPLOY_HOST_BIND || '127.0.0.1' }}
   TUI_PORT: ${{ vars.TUI_PORT || '2333' }}
+  TUI_HOST: ${{ vars.TUI_HOST_BIND || '0.0.0.0' }}
+  TUI_LANG: ${{ vars.TUI_LANG || 'zh' }}
 
 jobs:
   deploy:
@@ -38,6 +40,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/tui/go.mod
 
       - name: Validate deployment settings
         env:
@@ -60,6 +67,10 @@ jobs:
           pnpm typecheck
 
       - name: Build
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
         run: pnpm build
 
       - name: Configure SSH
@@ -113,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           TARGET="${TARGET_USER}@${TARGET_HOST}"
-          REMOTE_ENV="DEPLOY_PATH=$(printf %q "${DEPLOY_PATH}") APP_PORT=$(printf %q "${APP_PORT}") APP_HOST=$(printf %q "${APP_HOST}") TUI_PORT=$(printf %q "${TUI_PORT}")"
+          REMOTE_ENV="DEPLOY_PATH=$(printf %q "${DEPLOY_PATH}") APP_PORT=$(printf %q "${APP_PORT}") APP_HOST=$(printf %q "${APP_HOST}") TUI_PORT=$(printf %q "${TUI_PORT}") TUI_HOST=$(printf %q "${TUI_HOST}") TUI_LANG=$(printf %q "${TUI_LANG}")"
           ssh -p "${SSH_PORT}" "${TARGET}" "${REMOTE_ENV} bash -s" <<'REMOTE'
           set -euo pipefail
           cd "${DEPLOY_PATH}"
@@ -159,20 +170,20 @@ jobs:
             npm install -g "pnpm@${PNPM_VERSION}"
           fi
 
-          # Only the backend and the TUI need production dependencies at
-          # runtime. The frontend is static output served by Fastify, so its
-          # dependencies can be skipped.
+          # Only the backend needs production dependencies at runtime. The
+          # frontend is static output served by Fastify and the TUI is a
+          # self-contained Go binary, so both can be skipped.
           pnpm install --prod --frozen-lockfile \
-            --filter '@pelicant/backend...' \
-            --filter '@pelicant/tui...'
+            --filter '@pelicant/backend...'
 
           if ! command -v pm2 >/dev/null 2>&1; then
             npm install -g pm2
           fi
+          test -x src/tui/dist/pelicant-tui
           # `pm2 startOrReload` keeps the old script path when an app already
-          # exists, so a moved entrypoint (tui/ -> src/tui/) would keep
-          # crash-looping. Recreate just the TUI app; the web app keeps its
-          # script path and can simply reload.
+          # exists, so a changed entrypoint (dist/index.js -> dist/pelicant-tui)
+          # would keep crash-looping. Recreate just the TUI app; the web app
+          # keeps its script path and can simply reload.
           pm2 delete pelicant-tui >/dev/null 2>&1 || true
           # Never print pm2's process table to the public Actions log: it lists
           # every app running under this user. Keep deployment output quiet.
