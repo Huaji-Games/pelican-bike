@@ -8,6 +8,20 @@ import type { Role } from './types';
  * legal outfit is. Adding an entry here is all it takes for the outfit to show
  * up in the lobby picker and to be paintable in game.
  */
+export interface OutfitDetail {
+  /** 喙的三层颜色；不给就用 accent 混出原版橙喙 */
+  beak?: string;
+  beakLight?: string;
+  beakDeep?: string;
+  /** 翅膀和尾羽内层 */
+  wing?: string;
+  /** 腿 */
+  leg?: string;
+  /** 同心圆眼睛：虹膜 + 瞳孔；给了 iris 才画成圆环眼 */
+  iris?: string;
+  pupil?: string;
+}
+
 export interface Outfit {
   id: string;
   name: string;
@@ -16,10 +30,28 @@ export interface Outfit {
   /** Second colour: beak, flippers, hubs, trim. */
   accent: string;
   note: string;
+  /** Optional per-part overrides; only the pelican currently uses them. */
+  detail?: OutfitDetail;
 }
 
 export const PELICAN_OUTFITS: readonly Outfit[] = [
   { id: 'snow', name: '雪鹈鹕', body: '#f8fafc', accent: '#fbbf24', note: '默认涂装' },
+  {
+    id: 'custard',
+    name: '奶鹕',
+    body: '#ffd93b',
+    accent: '#f97316',
+    note: '奶黄羽衣 · 橙喙绿眼',
+    detail: {
+      beak: '#f97316',
+      beakLight: '#fb923c',
+      beakDeep: '#b45309',
+      wing: '#ffe89a',
+      leg: '#f97316',
+      iris: '#22c55e',
+      pupil: '#0b1526',
+    },
+  },
   { id: 'sunset', name: '落日', body: '#fca5a5', accent: '#f59e0b', note: '暖色羽毛' },
   { id: 'night', name: '夜行', body: '#1e293b', accent: '#38bdf8', note: '深色剪影' },
   { id: 'mint', name: '薄荷', body: '#a7f3d0', accent: '#0f766e', note: '清爽配色' },

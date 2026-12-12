@@ -122,21 +122,31 @@
           fill="none"
         />
         <circle cx="255" cy="50" r="20" fill={pelican.body} stroke="#0b1526" stroke-width="4" />
-        <path d="M272 46 L306 60 L272 68 Z" fill={pelican.accent} stroke="#0b1526" stroke-width="3" />
-        <circle cx="262" cy="44" r="3.2" fill="#0b1526" />
+        <path
+          d="M272 46 L306 60 L272 68 Z"
+          fill={pelican.detail?.beak ?? pelican.accent}
+          stroke="#0b1526"
+          stroke-width="3"
+        />
+        {#if pelican.detail?.iris}
+          <circle cx="263" cy="44" r="6" fill={pelican.detail.iris} stroke="#0b1526" stroke-width="2" />
+          <circle cx="263" cy="44" r="3" fill={pelican.detail.pupil ?? '#0b1526'} />
+        {:else}
+          <circle cx="262" cy="44" r="3.2" fill="#0b1526" />
+        {/if}
         <ellipse
           cx="172"
           cy="146"
           rx="34"
           ry="22"
-          fill={pelican.accent}
-          opacity="0.7"
+          fill={pelican.detail?.wing ?? pelican.accent}
+          opacity={pelican.detail?.wing ? 1 : 0.7}
           stroke="#0b1526"
           stroke-width="3"
         />
           <!-- Flipper reaching down to the pedal. -->
-          <path d="M148 176 L160 214" stroke={pelican.accent} stroke-width="8" stroke-linecap="round" />
-          <path d="M206 178 L214 212" stroke={pelican.accent} stroke-width="8" stroke-linecap="round" />
+          <path d="M148 176 L160 214" stroke={pelican.detail?.leg ?? pelican.accent} stroke-width="8" stroke-linecap="round" />
+          <path d="M206 178 L214 212" stroke={pelican.detail?.leg ?? pelican.accent} stroke-width="8" stroke-linecap="round" />
         </svg>
       </div>
 

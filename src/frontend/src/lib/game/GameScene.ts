@@ -99,6 +99,10 @@ interface OutfitPalette {
   beak: number;
   beakLight: number;
   beakDeep: number;
+  iris: number;
+  pupil: number;
+  /** 给了虹膜才画同心圆，否则保持原来的小黑点。 */
+  ringEye: boolean;
   frame: number;
   frameDeep: number;
   rearHub: number;
@@ -127,18 +131,25 @@ function buildPalette(outfit: PlayerOutfit | undefined): OutfitPalette {
   const accent = hexToInt(bird.accent);
   const darkFeather = luminance(feather) < DARK_SKIN;
   const darkFrame = luminance(frame) < DARK_SKIN;
+  // 涂装可以逐部位覆盖（奶鹕的橙喙、绿眼），没给就沿用原来的混色推导。
+  const detail = bird.detail ?? {};
+  const pick = (hex: string | undefined, fallback: number): number =>
+    hex ? hexToInt(hex) : fallback;
 
   return {
     key: outfitKey(set),
     feather,
     featherDeep: darkFeather ? shade(feather, 0.75) : C.ink,
-    wing: darkFeather ? shade(feather, 0.42) : mix(feather, C.wing, 0.5),
+    wing: pick(detail.wing, darkFeather ? shade(feather, 0.42) : mix(feather, C.wing, 0.5)),
     // Legs and beak keep a hint of the original amber: without it a white or
     // grey skin stops reading as a pelican.
-    leg: mix(accent, C.beakDeep, 0.35),
-    beak: mix(accent, C.beak, 0.45),
-    beakLight: mix(shade(accent, 0.25), C.beakLight, 0.45),
-    beakDeep: mix(shade(accent, -0.35), C.beakDeep, 0.45),
+    leg: pick(detail.leg, mix(accent, C.beakDeep, 0.35)),
+    beak: pick(detail.beak, mix(accent, C.beak, 0.45)),
+    beakLight: pick(detail.beakLight, mix(shade(accent, 0.25), C.beakLight, 0.45)),
+    beakDeep: pick(detail.beakDeep, mix(shade(accent, -0.35), C.beakDeep, 0.45)),
+    iris: pick(detail.iris, C.ink),
+    pupil: pick(detail.pupil, C.ink),
+    ringEye: Boolean(detail.iris),
     frame,
     frameDeep: darkFrame ? shade(frame, 0.7) : C.ink,
     rearHub: mix(hexToInt(ride.accent), C.skyDeep, 0.2),
@@ -187,7 +198,7 @@ const NECK_TIP_Y = -76;
 const NECK_STRETCH = 50;
 const HEAD_OFFSET_X = 4;
 const HEAD_OFFSET_Y = -4;
-const NECK_OUTLINE = 17;
+const NECK_OUTLINE = 14;
 const NECK_WIDTH = 11;
 
 /**
@@ -600,10 +611,10 @@ export class GameScene extends Phaser.Scene {
     bake(`pelican-body.${k}`, (g) => {
       g.fillStyle(p.featherDeep, 1).fillTriangle(-30, -32, -62, -46, -44, -16);
       g.fillStyle(p.feather, 1).fillTriangle(-32, -31, -56, -42, -43, -19);
-      g.fillStyle(p.featherDeep, 1).fillEllipse(-8, -30, 64, 44);
+      g.fillStyle(p.featherDeep, 1).fillEllipse(-8, -30, 61, 41);
       g.fillStyle(p.feather, 1).fillEllipse(-8, -30, 56, 36);
       g.fillStyle(p.wing, 1).fillEllipse(-11, -31, 38, 22);
-      g.lineStyle(2.5, p.featherDeep, 0.9).strokeEllipse(-11, -31, 38, 22);
+      g.lineStyle(1.8, p.featherDeep, 0.9).strokeEllipse(-11, -31, 38, 22);
       g.lineStyle(4, p.leg, 1);
       g.lineBetween(-4, -12, 0, 10);
       g.lineBetween(6, -12, 2, 10);
@@ -615,14 +626,21 @@ export class GameScene extends Phaser.Scene {
     bake(`pelican-head.${k}`, (g) => {
       const hx = HEAD_OFFSET_X;
       const hy = HEAD_OFFSET_Y;
-      g.fillStyle(p.featherDeep, 1).fillCircle(hx, hy, 16);
+      g.fillStyle(p.featherDeep, 1).fillCircle(hx, hy, 14);
       g.fillStyle(p.feather, 1).fillCircle(hx, hy, 12);
       // Beak: authored around the head, extending to the right.
       g.fillStyle(p.beakDeep, 1).fillTriangle(hx + 8, hy - 8, hx + 72, hy + 4, hx + 10, hy + 10);
       g.fillStyle(p.beak, 1).fillTriangle(hx + 10, hy - 5, hx + 67, hy + 4, hx + 12, hy + 7);
       g.fillStyle(p.beakLight, 1).fillTriangle(hx + 14, hy + 4, hx + 58, hy + 7, hx + 16, hy + 16);
-      g.lineStyle(2, p.beakDeep, 0.9).lineBetween(hx + 12, hy + 7, hx + 62, hy + 5);
-      g.fillStyle(p.featherDeep, 1).fillCircle(hx + 5, hy - 4, 2.6);
+      g.lineStyle(1.5, p.beakDeep, 0.9).lineBetween(hx + 12, hy + 7, hx + 62, hy + 5);
+      // Eye: 同心圆（虹膜 + 瞳孔）；没有 detail.iris 的涂装保持原来的小黑点。
+      if (p.ringEye) {
+        g.fillStyle(p.iris, 1).fillCircle(hx + 5, hy - 4, 5);
+        g.lineStyle(1, p.featherDeep, 0.45).strokeCircle(hx + 5, hy - 4, 5);
+        g.fillStyle(p.pupil, 1).fillCircle(hx + 5, hy - 4, 2.6);
+      } else {
+        g.fillStyle(p.featherDeep, 1).fillCircle(hx + 5, hy - 4, 2.6);
+      }
     }, HEAD_VIEW_SIZE, HEAD_VIEW_SIZE, HEAD_ORIGIN.x, HEAD_ORIGIN.y);
 
     // Wheels: tyre and spokes are shared, only the hub follows the outfit.
