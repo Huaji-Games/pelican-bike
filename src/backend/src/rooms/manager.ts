@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { InputMsg, Role, SessionInfo } from '@pelicant/shared';
+import type { InputMsg, PlayerOutfit, Role, SessionInfo } from '@pelicant/shared';
 import { Room, type GameSocket } from './room';
 import { fail } from './errors';
 
@@ -135,6 +135,11 @@ export class RoomManager {
   setReady(socketId: string, ready: boolean): void {
     const { room, session } = this.lookup(socketId);
     room.setReady(session.playerId, ready);
+  }
+
+  setOutfit(socketId: string, patch: Partial<PlayerOutfit>): void {
+    const { room, session } = this.lookup(socketId);
+    room.setOutfit(session.playerId, patch);
   }
 
   start(socketId: string): void {

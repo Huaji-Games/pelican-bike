@@ -7,7 +7,7 @@
     selected,
     onSelect,
   }: {
-    outfits: Outfit[];
+    outfits: readonly Outfit[];
     selected: string;
     onSelect: (outfit: Outfit) => void;
   } = $props();

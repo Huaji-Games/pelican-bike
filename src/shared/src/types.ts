@@ -1,3 +1,5 @@
+import type { PlayerOutfit, RoleOutfits } from './outfits';
+
 export type Role = 'feet' | 'body' | 'beak';
 
 export const ROLES: Role[] = ['feet', 'body', 'beak'];
@@ -24,6 +26,8 @@ export interface Player {
   ready: boolean;
   connected: boolean;
   host: boolean;
+  /** Cosmetics; the room carries the pick so every screen paints the same bird. */
+  outfit: PlayerOutfit;
 }
 
 export interface RoomView {
@@ -105,6 +109,8 @@ export interface GameSnapshot {
   crashCount: number;
   elapsedMs: number;
   phase: RoomPhase;
+  /** Who wears what, resolved per role so the renderer needs no room view. */
+  outfits?: RoleOutfits;
 }
 
 export interface Countdown {

@@ -1,15 +1,18 @@
 import { browser } from '$app/env';
-import { derived, writable } from 'svelte/store';
+import { derived, get, writable } from 'svelte/store';
 import type {
   Countdown,
   FinishResult,
   GameMap,
   GameSnapshot,
+  PlayerOutfit,
   Role,
   RoomView,
   SessionInfo,
 } from '@pelicant/shared';
 import { getSocket, request } from '#lib/net/socket.ts';
+import { appearance, hydrateAppearance } from './appearance.ts';
+import { sameOutfit } from '@pelicant/shared';
 
 const TOKEN_KEY = 'pelicant.token';
 
@@ -93,6 +96,7 @@ export function initGame(): void {
       snapshot.set(null);
       finish.set(null);
       countdown.set(null);
+      void announceOutfit(next);
     }
   });
 
@@ -151,6 +155,44 @@ export async function setReady(ready: boolean): Promise<void> {
   error.set(null);
   try {
     await request<null>((ack) => getSocket().emit('player:ready', { ready }, ack));
+  } catch (err) {
+    error.set(messageOf(err));
+  }
+}
+
+/**
+ * Re-announce the saved outfit when the room disagrees with it.
+ *
+ * The pick is normally pushed right after joining, but a restored session or a
+ * direct /lobby load can reach the lobby without that push ever happening, and
+ * then the others keep seeing the defaults. The flag keeps this a one-shot
+ * repair per room, so a pick the server refuses can never turn into a loop.
+ */
+let announcedRoom = '';
+
+async function announceOutfit(view: RoomView): Promise<void> {
+  if (announcedRoom === view.code) return;
+  const mine = view.players.find((p) => p.id === get(playerId));
+  if (!mine) return;
+  announcedRoom = view.code;
+  hydrateAppearance();
+  const local = get(appearance);
+  if (sameOutfit(local, mine.outfit)) return;
+  await pushOutfit(local);
+}
+
+/**
+ * Tell the room what this player is wearing.
+ *
+ * Best effort by design: cosmetics must never block joining or starting, and
+ * the lobby calls this on mount, before the player has asked for anything. It
+ * still surfaces the server's refusal, because a pick outside the catalog means
+ * the client and the server disagree about what exists.
+ */
+export async function pushOutfit(patch: Partial<PlayerOutfit>): Promise<void> {
+  if (get(room)?.phase !== 'lobby') return;
+  try {
+    await request<null>((ack) => getSocket().emit('player:outfit', patch, ack));
   } catch (err) {
     error.set(messageOf(err));
   }

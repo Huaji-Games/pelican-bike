@@ -1,6 +1,6 @@
 {
   "name": "pelicant-ride",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.8.1",
@@ -12,6 +12,7 @@
     "start": "pnpm --filter @pelicant/backend run start",
     "bots": "node scripts/bots.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "sweep": "pnpm --filter @pelicant/backend exec tsx ../../scripts/course-sweep.mjs",
     "typecheck": "pnpm --filter @pelicant/backend run typecheck && pnpm --filter @pelicant/frontend run typecheck && pnpm --filter @pelicant/tui run typecheck",
     "test": "pnpm --filter @pelicant/backend run test"
   },

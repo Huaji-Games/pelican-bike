@@ -113,7 +113,7 @@
         </div>
 
         {#if $snapshot?.bike.lastCrashReason && currentFinish.crashCount>0}
-          <p class="status-pill" style="margin-top: 16px; color: #a13624">最近翻车：{crashLabels[$snapshot.bike.lastCrashReason]}</p>
+          <p class="crash-note">最后一次是这么摔的：{crashLabels[$snapshot.bike.lastCrashReason]}</p>
         {/if}
         {#if $room}
           <div class="scoreboard">
@@ -219,9 +219,15 @@
     box-shadow: 6px 6px 0 var(--c-line);
   }
 
+  .crash-note {
+    margin: 16px 0 0;
+    color: var(--c-danger);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
   /* Sits on the top-right corner like a stamp on a race sheet. */
-  .stamp {
-    position: absolute;
+  .stamp {    position: absolute;
     top: -18px;
     right: -10px;
     z-index: 1;

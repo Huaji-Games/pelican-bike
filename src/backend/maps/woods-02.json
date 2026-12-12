@@ -308,7 +308,7 @@
     {"type":"spikes","x":2167,"width":159,"height":22},
     {"type":"tall","x":2695,"width":34,"height":90},
     {"type":"root","x":4441,"width":66,"height":53},
-    {"type":"log","x":4758,"width":71,"height":84},
+    {"type":"log","x":4088,"width":71,"height":84},
     {"type":"thorns","x":5190,"width":95,"height":40},
     {"type":"log","x":5983,"width":73,"height":83},
     {"type":"tall","x":6294,"width":34,"height":90},
@@ -320,12 +320,12 @@
     {"type":"thorns","x":10226,"width":95,"height":40},
     {"type":"root","x":10930,"width":73,"height":47},
     {"type":"thorns","x":11274,"width":95,"height":40},
-    {"type":"log","x":13553,"width":73,"height":84},
+    {"type":"log","x":13943,"width":73,"height":84},
     {"type":"root","x":16348,"width":72,"height":49},
     {"type":"tall","x":19161,"width":34,"height":90},
     {"type":"spikes","x":20183,"width":154,"height":22},
     {"type":"bomb","x":21588,"width":30,"height":30},
-    {"type":"tall","x":22247,"width":34,"height":90},
+    {"type":"tall","x":22637,"width":34,"height":90},
     {"type":"spikes","x":23266,"width":190,"height":22}
   ],
   "checkpoints": [500, 3130, 5600, 9600, 11930, 14320, 18780, 21000]

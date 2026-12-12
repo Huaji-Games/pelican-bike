@@ -44,6 +44,10 @@ export function registerHandlers(io: IO, manager: RoomManager): void {
       respondVoid(ack, () => manager.setReady(socket.id, payload.ready));
     });
 
+    socket.on('player:outfit', (payload, ack) => {
+      respondVoid(ack, () => manager.setOutfit(socket.id, payload ?? {}));
+    });
+
     socket.on('game:start', (ack) => {
       respondVoid(ack, () => manager.start(socket.id));
     });

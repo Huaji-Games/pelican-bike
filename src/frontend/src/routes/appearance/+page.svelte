@@ -67,7 +67,7 @@
           fill="none"
         />
         <circle cx="203" cy="70" r="21" fill={pelican.body} stroke="#0b1526" stroke-width="4" />
-        <path d="M220 66 L262 80 L220 88 Z" fill={pelican.accent} stroke="#0b1526" stroke-width="3" />
+        <path d="M220 66 L256 80 L220 88 Z" fill={pelican.accent} stroke="#0b1526" stroke-width="3" />
         <circle cx="210" cy="64" r="3.2" fill="#0b1526" />
         <ellipse
           cx="118"
@@ -128,7 +128,7 @@
     </div>
   </div>
 
-  <p class="footnote">占位涂装，只验证交互；真正的皮肤绘制稍后接入。</p>
+  <p class="footnote">挑好就生效，不用保存。进房间以后，队友看到的就是这一身。</p>
 </div>
 
 <style lang="scss">
@@ -276,8 +276,10 @@
 
   .footnote {
     margin: 14px auto 18px;
+    max-width: 46ch;
     color: var(--c-ink-muted);
     font-size: 11px;
+    text-align: center;
   }
 
   @media (max-width: 900px) {

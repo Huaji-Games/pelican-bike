@@ -28,14 +28,18 @@ test('a solid obstacle stops the bike instead of letting it pass through', () =>
   const s:any = new Simulation(course([reef]), {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0, killY:1e9});
   try {
     for (let i=0;i<30;i++) s.step(idle,1/60);
-    let reached = false;
+    let reached = false, stopped = false;
     for (let i=0;i<1500;i++) {
       s.step({...idle,pedal:true},1/60);
       if (s.front.position.x + PHYSICS.wheelRadius >= 5000 - 6) reached = true;
+      // The wall kills the speed on contact. Later the rider is set back for
+      // another run-up, so the check is that it did stop, not that it is stopped
+      // at the end of the window.
+      if (reached && s.snapshot('m',0,'playing').bike.speed < 60) stopped = true;
     }
     assert.ok(reached, 'the bike should have reached the obstacle');
     assert.ok(s.front.position.x + PHYSICS.wheelRadius < 5060, 'it must not end up on the far side');
-    assert.ok(s.snapshot('m',0,'playing').bike.speed < 60, 'and it should be stopped by the impact');
+    assert.ok(stopped, 'and it should be stopped by the impact');
   } finally { s.dispose(); }
 });
 

@@ -1,0 +1,15 @@
+v0.1.16 网页与终端部署配置
+
+GitHub仓库 Secrets：DEPLOY_HOST、DEPLOY_USER、SSH_PRIVATE_KEY。建议配置SSH_KNOWN_HOSTS；SSH_PORT可选，默认22。
+GitHub仓库 Variables：DEPLOY_PATH必填，游戏专用绝对目录，如/var/www/pelican-bike；仅使用字母数字、_、.、/、-。DEPLOY_PORT默认3210；DEPLOY_HOST_BIND默认127.0.0.1。
+推送main或手动触发Deploy，会检查配置、安装依赖、测试及类型检查、构建，再上传并重载PM2网页单实例与独立终端进程，最后检查/api/health及终端TCP端口。rsync --delete会同步删除目标目录中本项目已移除的文件，请使用本游戏专用目录。
+服务器需Node.js22+、SSH、rsync；脚本尝试解析pnpm和PM2。反向代理应转发HTTP及Socket.IO。
+
+本地pnpm install / pnpm build / pnpm start，默认3001；PM2默认3210，PORT可覆盖。开发代理支持BACKEND_URL或BACKEND_PORT/PORT、FRONTEND_PORT（默认5173）。Vite在src/frontend读取.env；后端通过shell/进程管理器传入环境变量，不自动读取根目录.env。
+本次未上传GitHub、未连接生产服务器。
+健康检查使用127.0.0.1；DEPLOY_HOST_BIND请保持127.0.0.1，或使用0.0.0.0，不要仅绑定其他指定网卡地址。
+
+终端部署补充：仓库Variable TUI_PORT默认2333，工作流向PM2传入该端口。ecosystem.config.cjs包含pelicant与pelicant-tui两个fork单实例进程；终端默认监听0.0.0.0，可通过TUI_HOST覆盖。
+构建与类型检查现覆盖src/tui。远程生产依赖安装同时包含backend和tui；网页健康检查与终端TCP连接均成功才算部署通过。
+本地终端启动：pnpm --filter @pelicant/tui start；开发：pnpm dev:tui。网页pnpm start不会自动启动终端，请分别运行或使用PM2配置。
+终端是独立TCP服务，HTTP反向代理location不能直接代理telnet。

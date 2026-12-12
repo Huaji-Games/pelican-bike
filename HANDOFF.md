@@ -177,17 +177,18 @@ src/frontend/src/
   routes/lobby/+page.svelte      大厅
   routes/game/+page.svelte       游戏页、ResultModal 接入
   routes/result/+page.svelte     旧整页结算（正常流程已不跳转）
-  routes/appearance/+page.svelte 外观页（占位涂装）
+  routes/appearance/+page.svelte 外观页（默认涂装，与大厅共享选择）
   lib/game/GameScene.ts          Phaser 场景、快照插值
   lib/game/RegionalObstacles.ts  障碍/坡/断崖绘制（提示文字已删除）
   lib/game/Scenery.ts            背景循环
   lib/game/Chaser.ts             海啸/凶狼追赶视觉
   lib/state/game.ts              房间、重连、快照 store
-  lib/state/appearance.ts        外观 localStorage
+  lib/state/appearance.ts        外观 localStorage（涂装目录来自 @pelicant/shared）
   lib/components/Hud.svelte      HUD
   lib/components/Controls.svelte 键盘/触控输入
   lib/components/ResultModal.svelte 游戏内结算弹窗
-  lib/components/OutfitRail.svelte  外观轮盘
+  lib/components/OutfitRail.svelte  外观轮盘（预览页）
+  lib/components/OutfitPicker.svelte 大厅涂装色块选择
 
 scripts/
   bots.mjs                       角色调试 bot
@@ -204,7 +205,7 @@ scripts/
 - 陷阱：冲岸浪周期、荆棘、礁石、漂流木、盘根、倒木等。
 - 下坡会增速；高速冲坡会积累失控风险；落地冲击/车头触地/翻车会重置检查点。
 - 结算已改为游戏内 `ResultModal`，并有一条客户端统计的高光文案。
-- 外观页已存在，但只是占位涂装，**选择尚未应用到游戏内鹈鹕/自行车**。
+- 涂装已接入对局：大厅选色 → `player:outfit` → 房间广播 + 快照按角色下发 → `GameScene` 按配色烘焙纹理。脚决定腿与后轮、身体决定羽毛与车架、嘴决定喙与前轮，三人的选择同时可见；对局开始后不可再改。恢复会话或直接打开 `/lobby` 时，客户端发现房间里的自己与本地选择不一致会补发一次，避免队友一直看到默认配色。
 - 最近改动：`RegionalObstacles.ts` 删除了障碍物名称、急降坡提示、断崖提示、冲岸浪状态文字；保留障碍和地形绘制、坡前/断崖箭头。
 
 ---
@@ -318,7 +319,7 @@ git merge origin/main
 
 ## 10. 已知问题 / 下一步
 
-1. **外观尚未接入游戏**：`appearance` 只保存和预览，Phaser 仍用固定配色。
+1. **涂装只换配色**：鹈鹕与自行车仍是同一套 rig，皮肤改变的是羽毛、车架、轮毂与描边颜色，没有独立造型或贴图；更换组合时会重新烘焙 5 张 320px 纹理（旧组合会被移除）。
 2. **OutfitRail 没有触摸滑动**：页面提示“滑动”，但只实现了 wheel 和点击。
 3. **结算弹窗空格键**：`Controls.svelte` 在检查 `disabled` 前就 `preventDefault()`，脚/嘴玩家在结算弹窗里按空格可能无法触发焦点按钮；Enter/点击正常。建议把 disabled 检查提前。
 4. **旧 `/result` 页面仍在**：正常流程已用 `ResultModal`，后续可删或保留为兜底。

@@ -2,15 +2,26 @@
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import {
+    BIKE_OUTFITS,
     MAX_PLAYERS,
+    PELICAN_OUTFITS,
     ROLE_META,
     ROLES,
     type Player,
+    type PlayerOutfit,
     type Role,
   } from '@pelicant/shared';
   import SceneBackdrop from '#lib/components/SceneBackdrop.svelte';
   import CoursePicker from '#lib/components/CoursePicker.svelte';
+  import OutfitPicker from '#lib/components/OutfitPicker.svelte';
   import RoleGlyph from '#lib/components/RoleGlyph.svelte';
+  import {
+    appearance,
+    chooseAppearance,
+    findBike,
+    findPelican,
+    hydrateAppearance,
+  } from '#lib/state/appearance.ts';
   import { press } from '#lib/motion/actions.ts';
   import { syncThemeColor } from '#lib/theme.ts';
   import {
@@ -22,6 +33,7 @@
     leaveRoom,
     leavingRoom,
     me,
+    pushOutfit,
     room,
     sessionReady,
     setReady,
@@ -53,8 +65,17 @@
     return origin && current ? `${origin}/?room=${current.code}` : '';
   });
 
+  /** Update the rail first so the pick feels instant, then tell the room. */
+  function pick(patch: Partial<PlayerOutfit>): void {
+    chooseAppearance(patch);
+    void pushOutfit(patch);
+  }
+
   onMount(() => {
     origin = window.location.origin;
+    // Carry the saved pick into the room: the server paints everyone's screen.
+    hydrateAppearance();
+    void pushOutfit($appearance);
 
     // Keep the mobile browser chrome in sync with the light lobby.
     return syncThemeColor('--c-theme-home');
@@ -132,7 +153,7 @@
           <p class="eyebrow">房间码</p>
           <p class="code">{currentRoom.code}</p>
           <p class="meta">
-            {currentRoom.players.length}/{MAX_PLAYERS} 名玩家 / 分享链接让朋友加入
+            {currentRoom.players.length}/{MAX_PLAYERS} 人 · 把链接甩给朋友就能凑齐
           </p>
         </div>
         <button
@@ -191,6 +212,15 @@
               </span>
               <h2>{meta.label}</h2>
               {#if mine}<span class="you">你</span>{/if}
+              {#if occupant}
+                {@const worn = findPelican(occupant.outfit.pelican)}
+                {@const ride = findBike(occupant.outfit.bike)}
+                <span class="palette" title={`${worn.name} · ${ride.name}`} aria-hidden="true">
+                  <i style:background={worn.body}></i>
+                  <i style:background={worn.accent}></i>
+                  <i style:background={ride.body}></i>
+                </span>
+              {/if}
             </div>
             <p class="ability">{meta.ability}</p>
 
@@ -223,6 +253,21 @@
 
       <section class="actions">
         <CoursePicker room={$room} {isHost} onPick={chooseCourse} />
+        <div class="outfits">
+          <OutfitPicker
+            label="鹈鹕"
+            outfits={PELICAN_OUTFITS}
+            selected={$appearance.pelican}
+            onSelect={(outfit) => pick({ pelican: outfit.id })}
+          />
+          <OutfitPicker
+            label="自行车"
+            outfits={BIKE_OUTFITS}
+            selected={$appearance.bike}
+            onSelect={(outfit) => pick({ bike: outfit.id })}
+          />
+        </div>
+        <p class="outfit-note">脚 → 腿与后轮　身体 → 车架与羽毛　嘴 → 喙与前轮</p>
         <p class="hint">
           {$me?.role
             ? `你负责「${ROLE_META[$me.role].label}」：${ROLE_META[$me.role].ability}`
@@ -259,6 +304,33 @@
 {/if}
 
 <style lang="scss">
+  /* Cosmetics sit with the course picker, above the ready button. */
+  .outfits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 26px;
+  }
+
+  .outfit-note {
+    margin: 0;
+    font-size: 0.78rem;
+    letter-spacing: 0.02em;
+    opacity: 0.55;
+  }
+
+  .palette {
+    display: inline-flex;
+    gap: 3px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+
+  .palette i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(11, 21, 38, 0.2);
+  }
   .lobby {
     --muted: var(--c-ink-muted);
 
