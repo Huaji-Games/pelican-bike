@@ -30,6 +30,15 @@ func readLang(raw string) Lang {
 	return LangZH
 }
 
+func readBots(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "off", "false", "no", "none":
+		return false
+	default:
+		return true
+	}
+}
+
 func main() {
 	log.SetFlags(0)
 
@@ -52,8 +61,14 @@ func main() {
 		host = "0.0.0.0"
 	}
 	lang := readLang(os.Getenv("TUI_LANG"))
+	botsEnabled := readBots(os.Getenv("TUI_BOTS"))
 
-	server, err := StartTuiServer(TuiServerOptions{Port: port, Host: host, Lang: lang})
+	server, err := StartTuiServer(TuiServerOptions{
+		Port:        port,
+		Host:        host,
+		Lang:        lang,
+		DisableBots: !botsEnabled,
+	})
 	if err != nil {
 		log.Fatalf("[tui] failed to listen on %s:%d: %v", host, port, err)
 	}

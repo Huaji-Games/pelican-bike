@@ -25,7 +25,7 @@ pnpm start        # 默认 http://localhost:3001，前后端同源
 ```
 
 - 单人调试联机时，可用 `pnpm bots -- --me feet` 拉起补位 Bot 自动凑齐三人。
-- 终端跑酷模式是独立的 Go 单二进制进程：开发时运行 `pnpm dev:tui`，生产构建用 `pnpm build:tui`，然后直接运行 `./src/tui/dist/pelicant-tui`。本地连接 `telnet 127.0.0.1 2333`。没有其他玩家时，赛道里也会随机刷出会翻车、会超车、会从天而降的 bot 鹈鹕。
+- 终端跑酷模式是独立的 Go 单二进制进程：开发时运行 `pnpm dev:tui`，生产构建用 `pnpm build:tui`，然后直接运行 `./src/tui/dist/pelicant-tui`。本地连接 `telnet 127.0.0.1 2333`。没有其他玩家时，赛道里也会随机刷出会翻车、会超车、会从天而降的 bot 鹈鹕；按 `B` 可以随时开关，`TUI_BOTS=0` 可让新连接默认关闭。
 
 ## 部署
 
@@ -66,7 +66,7 @@ game.example.com {
 后端不自动加载根目录 `.env`，需通过 shell 或 PM2 传入：
 
 - 网页服务：`PORT`（默认 `3001`，PM2 为 `3210`）、`HOST`（默认 `0.0.0.0`，反代后可设为 `127.0.0.1`）、`MAX_ROOMS`（默认 `200`）、`WEB_DIST`（默认 `src/frontend/dist`）、`ALLOWED_ORIGINS`（同源部署留空）
-- 终端服务：`TUI_PORT`（默认 `2333`）、`TUI_HOST`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）
+- 终端服务：`TUI_PORT`（默认 `2333`）、`TUI_HOST`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）、`TUI_BOTS`（`1` / `0`，默认 `1`；设 `0` 时新连接默认关闭 bot，游戏中按 `B` 仍可临时开启）
 
 ## 常用脚本
 

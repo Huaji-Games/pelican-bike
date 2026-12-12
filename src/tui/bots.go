@@ -40,21 +40,21 @@ type Bot struct {
 }
 
 const (
-	maxBots        = 4
-	initialBots    = 2
-	botSpawnGap    = 2.6
-	botSpawnJitter = 4.4
+	maxBots        = 2
+	initialBots    = 1
+	botSpawnGap    = 5.0
+	botSpawnJitter = 6.0
 )
 
 // seedBotsLocked drops the opening flock on the road. One of them usually
 // arrives from the sky, because that is the joke.
 func (g *Game) seedBotsLocked() {
-	if g.calm {
+	if g.calm || !g.botsEnabled {
 		return
 	}
 	for i := 0; i < initialBots; i++ {
 		mode := BotRiding
-		if i == 1 && g.botRng() < 0.75 {
+		if g.botRng() < 0.45 {
 			mode = BotSkyfall
 		}
 		g.spawnBotLocked(mode)
@@ -63,7 +63,7 @@ func (g *Game) seedBotsLocked() {
 }
 
 func (g *Game) spawnBotLocked(mode BotMode) {
-	if len(g.bots) >= maxBots {
+	if !g.botsEnabled || len(g.bots) >= maxBots {
 		return
 	}
 	g.botSerial++
@@ -97,7 +97,7 @@ func (g *Game) spawnBotLocked(mode BotMode) {
 }
 
 func (g *Game) updateBotsLocked(step float64) {
-	if g.calm {
+	if g.calm || !g.botsEnabled {
 		return
 	}
 	if g.botToastTimer > 0 {
@@ -108,7 +108,7 @@ func (g *Game) updateBotsLocked(step float64) {
 	if g.botSpawnTimer <= 0 {
 		if len(g.bots) < maxBots {
 			mode := BotRiding
-			if g.botRng() < 0.3 {
+			if g.botRng() < 0.35 {
 				mode = BotSkyfall
 			}
 			g.spawnBotLocked(mode)
@@ -293,6 +293,21 @@ func (g *Game) startBotRocketLocked(bot *Bot) {
 	g.botEventLocked(bot, copyFor(g.lang).BotRocket, UI.Boost, 1)
 }
 
+// toggleBotsLocked flips the local flock for this connection only.
+func (g *Game) toggleBotsLocked() {
+	g.botsEnabled = !g.botsEnabled
+	if !g.botsEnabled {
+		g.bots = nil
+		g.botToastTimer = 0
+		g.toastLocked(copyFor(g.lang).BotOff, UI.Dim, 1.1)
+		return
+	}
+	if g.phase == PhaseRunning {
+		g.seedBotsLocked()
+	}
+	g.toastLocked(copyFor(g.lang).BotOn, UI.Label, 1.1)
+}
+
 func (g *Game) botFeathersLocked(bot *Bot, count int, style string) {
 	x := float64(playerX) + bot.Scroll - g.scroll + 3
 	y := bot.Y - 2
@@ -359,6 +374,9 @@ func (g *Game) botFrameLocked(bot *Bot) []string {
 }
 
 func (g *Game) drawBotsLocked(canvas *Canvas) {
+	if !g.botsEnabled {
+		return
+	}
 	for i := range g.bots {
 		bot := &g.bots[i]
 		x := playerX + int(jsRound(bot.Scroll-g.scroll))

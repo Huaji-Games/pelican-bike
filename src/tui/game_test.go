@@ -208,6 +208,16 @@ func TestReadPortAndLang(t *testing.T) {
 	if got := readLang("fr"); got != LangZH {
 		t.Fatalf("expected zh fallback, got %s", got)
 	}
+	for _, raw := range []string{"", "1", "on", "true", "yes"} {
+		if !readBots(raw) {
+			t.Fatalf("expected bots on for %q", raw)
+		}
+	}
+	for _, raw := range []string{"0", "off", "false", "no", "none", " OFF "} {
+		if readBots(raw) {
+			t.Fatalf("expected bots off for %q", raw)
+		}
+	}
 }
 
 func TestMathHelpers(t *testing.T) {
@@ -345,5 +355,44 @@ func TestBotWipeoutAndRocketRecover(t *testing.T) {
 	game.mu.Unlock()
 	if mode == BotRocket {
 		t.Fatal("a rocket bot must run out of rocket")
+	}
+}
+
+func TestBotsCanStartDisabled(t *testing.T) {
+	game := NewGame(5, GameOptions{DisableBots: true})
+	game.Press(ActionJump)
+	for i := 0; i < 30*20; i++ {
+		switch game.State().Phase {
+		case PhaseBlessing:
+			game.Press(ActionChoose1)
+		case PhaseOver:
+			game.Press(ActionRestart)
+		}
+		game.Tick(1.0 / 30.0)
+		if bots := game.State().Bots; bots != 0 {
+			t.Fatalf("bots must stay off for the whole ride, got %d", bots)
+		}
+	}
+}
+
+func TestBotsToggleWithB(t *testing.T) {
+	game := NewGame(8, GameOptions{})
+	game.Press(ActionJump)
+	if game.State().Bots == 0 {
+		t.Fatal("the ride should start with a bot")
+	}
+
+	game.Press(ActionBots)
+	if game.State().Bots != 0 {
+		t.Fatal("B must clear the local flock")
+	}
+	game.Tick(1.0 / 30.0)
+	if game.State().Bots != 0 {
+		t.Fatal("disabled bots must not respawn")
+	}
+
+	game.Press(ActionBots)
+	if game.State().Bots == 0 {
+		t.Fatal("B must bring the flock back")
 	}
 }

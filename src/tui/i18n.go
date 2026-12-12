@@ -54,6 +54,8 @@ type Copy struct {
 	BotWipeout     string
 	BotRocket      string
 	BotSplash      string
+	BotOn          string
+	BotOff         string
 	FooterReady    string
 	FooterRunning  string
 	FooterBlessing string
@@ -103,10 +105,12 @@ var copyEN = Copy{
 	BotWipeout:     "ATE THE FLOOR",
 	BotRocket:      "ZOOM",
 	BotSplash:      "SPLASH, AGAIN",
-	FooterReady:    "SPACE start / M mode / L lang / C colour / Q quit",
-	FooterRunning:  "SPACE jump / D boost / S/↓ dive / A/← brake / L lang / Q quit",
+	BotOn:          "BOTS ON",
+	BotOff:         "BOTS OFF",
+	FooterReady:    "SPACE start / M mode / L lang / C colour / B bots / Q quit",
+	FooterRunning:  "SPACE jump / D boost / S/↓ dive / A/← brake / B bots / L lang / Q quit",
 	FooterBlessing: "1 / 2 / 3 choose",
-	FooterOver:     "SPACE retry / M mode / L lang / Q quit",
+	FooterOver:     "SPACE retry / M mode / L lang / B bots / Q quit",
 	Exit:           "Thanks for riding!",
 }
 
@@ -152,10 +156,12 @@ var copyZH = Copy{
 	BotWipeout:     "翻车了！",
 	BotRocket:      "嗖——",
 	BotSplash:      "又一只落水",
-	FooterReady:    "空格 开始 / M 模式 / L 语言 / C 颜色 / Q 退出",
-	FooterRunning:  "空格 跳跃 / D 加速 / S/↓ 俯冲 / A/← 减速 / L 语言 / Q 退出",
+	BotOn:          "bot 开启",
+	BotOff:         "bot 关闭",
+	FooterReady:    "空格 开始 / M 模式 / L 语言 / C 颜色 / B bot / Q 退出",
+	FooterRunning:  "空格 跳跃 / D 加速 / S/↓ 俯冲 / A/← 减速 / B bot / L 语言 / Q 退出",
 	FooterBlessing: "1 / 2 / 3 选择",
-	FooterOver:     "空格 重来 / M 模式 / L 语言 / Q 退出",
+	FooterOver:     "空格 重来 / M 模式 / L 语言 / B bot / Q 退出",
 	Exit:           "感谢骑行！",
 }
 

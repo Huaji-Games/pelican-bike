@@ -28,7 +28,7 @@ const (
 	maxSpeed      = 62.0
 	gravity       = 72.0
 	jumpV         = 32.0
-	tideStart     = -26.0
+	tideStart     = -30.0
 	metersPerUnit = 0.1
 )
 
@@ -72,6 +72,7 @@ const (
 	ActionChoose3 Action = "choose3"
 	ActionColor   Action = "color"
 	ActionLang    Action = "language"
+	ActionBots    Action = "bots"
 )
 
 type Hazard struct {
@@ -128,6 +129,9 @@ type GameOptions struct {
 	// TargetMeters is the finish distance for fixed mode; ignored in infinite
 	// mode.
 	TargetMeters *int
+	// DisableBots starts the ride with the local bot flock turned off. Players
+	// can toggle it with B.
+	DisableBots bool
 }
 
 // PeerSnapshot is another live rider, pushed in by the telnet room every frame.
@@ -240,6 +244,7 @@ type Game struct {
 	draftOn      bool
 
 	bots          []Bot
+	botsEnabled   bool
 	botRng        func() float64
 	botSpawnTimer float64
 	botToastTimer float64
@@ -269,6 +274,7 @@ func NewGame(seed uint32, options GameOptions) *Game {
 		mode:         ModeInfinite,
 		colour:       true,
 		phase:        PhaseReady,
+		botsEnabled:  !options.DisableBots,
 		owned:        make(map[BlessingID]int),
 		peerCooldown: make(map[string]float64),
 	}
@@ -394,6 +400,8 @@ func (g *Game) Press(action Action) {
 		g.toastState = nil
 	case ActionMode:
 		g.cycleModeLocked()
+	case ActionBots:
+		g.toggleBotsLocked()
 	case ActionRestart:
 		g.startLocked()
 	case ActionJump:
@@ -712,8 +720,11 @@ func (g *Game) updateRunningLocked(step float64) {
 	}
 
 	if !g.calm {
-		rate := 0.9 + float64(g.metersLocked())/1400 - float64(g.undertow)*0.5
-		relief := math.Max(0, g.speed-32) * 0.042
+		// The surge is a pressure clock, not a reflex test: a clean rider who
+		// keeps their speed up slowly pulls away, while repeated crashes let it
+		// close the gap.
+		rate := 0.55 + float64(g.metersLocked())/1800 - float64(g.undertow)*0.4
+		relief := math.Max(0, g.speed-28) * 0.05
 		if g.boostPad > 0.4 {
 			relief += 0.45
 		}
@@ -828,7 +839,7 @@ func (g *Game) splashLocked() {
 	g.score = math.Max(0, g.score-30)
 	// Close in hard, but don't clip through the rider; the surge still has to
 	// take the last few units on the next ticks.
-	g.raiseTideLocked(7)
+	g.raiseTideLocked(4)
 	g.puffLocked(playerX+3, g.y, 14, []rune{'~', 'o', '.'}, UI.WaterFoam, 3.4)
 	g.toastLocked(copyFor(g.lang).Splash, UI.WaterFoam, 1.1)
 }
@@ -1103,7 +1114,7 @@ func (g *Game) checkHazardsLocked() {
 			hazard.Dead = true
 			g.invuln = 2.4
 			g.combo = 0
-			g.tideX += 3.5
+			g.tideX += 2
 			g.puffLocked(hx0, hTop, 12, []rune{'*', 'x', '+'}, UI.Gold, 3.2)
 			g.toastLocked(copyFor(g.lang).Shell, UI.Good, 1.2)
 			continue
@@ -1151,11 +1162,11 @@ func (g *Game) bumpLocked(kind HazardKind, x, y float64) {
 	g.score = math.Max(0, g.score-50*g.scoreMult)
 	switch {
 	case bomb:
-		g.raiseTideLocked(8)
-	case gull:
-		g.raiseTideLocked(3)
-	default:
 		g.raiseTideLocked(5)
+	case gull:
+		g.raiseTideLocked(2)
+	default:
+		g.raiseTideLocked(3)
 	}
 	if !gull {
 		g.airborne = true

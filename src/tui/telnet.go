@@ -29,6 +29,8 @@ type TuiServerOptions struct {
 	Host string
 	// Lang is the default UI language; individual players can toggle it with L.
 	Lang Lang
+	// DisableBots starts every ride with the local bot flock turned off.
+	DisableBots bool
 }
 
 // TuiServer is a running telnet room.
@@ -43,6 +45,8 @@ type TuiServer struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 	lang      Lang
+	// disableBots is the server-wide default for fresh connections.
+	disableBots bool
 }
 
 type clientConn struct {
@@ -64,9 +68,10 @@ func StartTuiServer(options TuiServerOptions) (*TuiServer, error) {
 		lang = LangZH
 	}
 	server := &TuiServer{
-		conns:     make(map[*clientConn]struct{}),
-		worldSeed: uint32(time.Now().UnixMilli()) ^ uint32(os.Getpid())*0x9e3779b1,
-		lang:      lang,
+		conns:       make(map[*clientConn]struct{}),
+		worldSeed:   uint32(time.Now().UnixMilli()) ^ uint32(os.Getpid())*0x9e3779b1,
+		lang:        lang,
+		disableBots: options.DisableBots,
 	}
 
 	primary, err := net.Listen("tcp", net.JoinHostPort(options.Host, strconv.Itoa(options.Port)))
@@ -143,7 +148,7 @@ func (s *TuiServer) accept(socket net.Conn) {
 		socket: socket,
 		id:     "r" + strconv.Itoa(s.nextRider),
 		label:  "P" + strconv.Itoa(s.nextRider),
-		game:   NewGame(s.worldSeed, GameOptions{Lang: s.lang, SharedSeed: true}),
+		game:   NewGame(s.worldSeed, GameOptions{Lang: s.lang, SharedSeed: true, DisableBots: s.disableBots}),
 		done:   make(chan struct{}),
 	}
 	s.conns[conn] = struct{}{}
@@ -349,6 +354,8 @@ func (c *clientConn) handleInput(text string) bool {
 		case key == 'm' || key == 'M':
 			c.game.Press(ActionMode)
 			c.previous = make([]string, Rows)
+		case key == 'b' || key == 'B':
+			c.game.Press(ActionBots)
 		case key == '1':
 			c.game.Press(ActionChoose1)
 		case key == '2':
