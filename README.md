@@ -2,63 +2,38 @@
 
 > AI 已经学会了画鹈鹕骑自行车，而三个人类还没学会怎么让它骑起来。
 
-三人实时联机合作物理网页游戏：三个人分别控制同一只鹈鹕自行车的**脚、身体、嘴**，在 6 条海滩/森林赛道上逃离身后的海啸和恶狼。仓库里还带了一个独立的 **Telnet 终端跑酷模式**。
+三人实时联机合作物理网页游戏：三名玩家分别控制同一只鹈鹕自行车的**脚、身体和嘴**，在赛道上配合跨越障碍，甩开身后的海啸或恶狼。仓库里另外附带了一个独立的 Telnet 终端跑酷模式。
 
-- 产品文档：[`product/README.md`](product/README.md)
-- 实现说明：[`src/README.md`](src/README.md)
+- 在线体验：<https://pelicant.huaji.world>
+- 终端模式：`telnet telnet.pelicant.huaji.world 2333`（部分终端下 `nc` 键位兼容有问题，建议用 `telnet`）
+- 相关文档：[产品文档（PRD）](product/README.md) · [实现说明](src/README.md)
 
-## 怎么玩
+## 本地运行
 
-一个人建房拿 6 位房间码（或直接甩邀请链接给朋友），凑齐三人分别选**脚 / 身体 / 嘴**即可开局：
-
-- **脚**：按住 `Space` 踩踏加速，松开滑行
-- **身体**：`A` 后仰 / `D` 前倾，控平衡，也决定起跳方向（直立跳得高，前倾跳得远）
-- **嘴**：点按 `Space` 用嘴戳地起跳
-- **手机端**：横屏直接用屏幕按钮
-
-翻车、踩刺、掉坑不会直接输，会退回安全助跑台重来；被海啸或恶狼追上才算输。
-
-## 本地跑起来
-
-需要 **Node.js 22+** 和 **pnpm 12.8.1**（`corepack enable` 可以自动切版本）。
+环境要求：**Node.js 22+**、**pnpm 12.8.1**（可用 `corepack enable` 自动匹配）。
 
 ```bash
 pnpm install
 
-# 开发模式（开两个终端）
+# 开发模式（两个终端分别启动前后端，前端已配置代理）
 pnpm dev:server   # 后端，默认 3001
-pnpm dev:web      # 前端，默认 5173，已代理 /api 和 /socket.io
-```
+pnpm dev:web      # 前端，默认 5173
 
-一个人调试懒得开三个窗口，可以再开一个终端拉起补位 Bot：
-
-```bash
-# 比如你玩脚，Bot 自动补身体和嘴并建房，直接打开终端打印的链接就行
-pnpm bots -- --me feet
-```
-
-想直接跑构建后的版本：
-
-```bash
+# 生产构建并启动
 pnpm build
-pnpm start        # http://localhost:3001，前后端同源
+pnpm start        # 默认 http://localhost:3001，前后端同源
 ```
 
-终端跑酷模式是单独进程，需要另外启动：
+- 单人调试联机时，可用 `pnpm bots -- --me feet` 拉起补位 Bot 自动凑齐三人。
+- 终端跑酷模式是独立进程，需单独运行 `pnpm dev:tui`（开发）或 `pnpm --filter @pelicant/tui start`（生产），本地连接 `telnet 127.0.0.1 2333`。
 
-```bash
-pnpm dev:tui                      # 开发
-pnpm --filter @pelicant/tui start # 生产（需先 build）
-telnet 127.0.0.1 2333             # 连上去玩
-```
+## 部署
 
-## 部署到服务器
+房间状态全部保存在内存中，没有外接数据库，因此网页服务**必须单进程运行**（PM2 使用 `fork` 模式、实例数为 `1`，不要使用 `cluster`）。
 
-房间全在内存里，没有数据库，所以网页端**只能单进程跑**（PM2 保持 `fork`、1 个实例就行，别开 `cluster`）。
+### PM2 + Caddy
 
-### 手动部署（PM2 + Caddy）
-
-服务器上装好 Node.js 22+、pnpm、PM2，拉下代码直接跑：
+服务器上准备好 Node.js 22+、pnpm 和 PM2 后执行：
 
 ```bash
 pnpm install --frozen-lockfile
@@ -67,9 +42,9 @@ pm2 startOrReload ecosystem.config.cjs --update-env
 pm2 save
 ```
 
-[`ecosystem.config.cjs`](ecosystem.config.cjs) 会同时拉起网页（默认 `3210`）和终端版（默认 `2333`）两个单实例进程。跑完可以 `curl http://127.0.0.1:3210/api/health` 看一眼是否正常。
+[`ecosystem.config.cjs`](ecosystem.config.cjs) 会启动网页服务（默认 `3210`）与终端服务（默认 `2333`）。启动后可通过 `curl http://127.0.0.1:3210/api/health` 检查状态。
 
-对外访问**推荐使用 Caddy** 反代，自带自动 HTTPS，WebSocket / Socket.IO 也不用写多余配置：
+对外访问推荐使用 **Caddy** 做反向代理，自动配置 HTTPS 且原生支持 WebSocket：
 
 ```caddyfile
 game.example.com {
@@ -77,27 +52,27 @@ game.example.com {
 }
 ```
 
-终端版是纯 TCP 服务，不走 Caddy，防火墙直接放行 `2333` 端口即可。
+终端模式为纯 TCP 服务，不经过 Caddy，防火墙直接放行 `2333` 端口即可。
 
 ### GitHub Actions 自动部署
 
-仓库里已经配了 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推到 `main` 就会自动跑测试、构建、rsync 上传并重载 PM2。在仓库 `Settings → Secrets and variables → Actions` 填好这几项就行：
+仓库已包含 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推送到 `main` 分支会自动完成测试、构建、`rsync` 上传并重载 PM2。在仓库 `Settings → Secrets and variables → Actions` 配置以下参数即可：
 
-- **Secrets**：`DEPLOY_HOST`、`DEPLOY_USER`、`SSH_PRIVATE_KEY`（必填）；`SSH_KNOWN_HOSTS`、`SSH_PORT`（可选，默认 22）
-- **Variables**：`DEPLOY_PATH`（必填，填这个项目专用的绝对路径，比如 `/var/www/pelican-bike`，rsync 会删掉目录里多余的文件）；`DEPLOY_PORT`（默认 `3210`）、`DEPLOY_HOST_BIND`（默认 `127.0.0.1`，健康检查连的是 `127.0.0.1`，留默认或 `0.0.0.0`）、`TUI_PORT`（默认 `2333`）
+- **Secrets**：`DEPLOY_HOST`、`DEPLOY_USER`、`SSH_PRIVATE_KEY`（必填）；`SSH_KNOWN_HOSTS`、`SSH_PORT`（可选，默认 `22`）
+- **Variables**：`DEPLOY_PATH`（必填，需为本游戏专用的绝对路径，`rsync --delete` 会清理多余文件）；`DEPLOY_PORT`（默认 `3210`）、`DEPLOY_HOST_BIND`（默认 `127.0.0.1`）、`TUI_PORT`（默认 `2333`）
 
 ### 常用环境变量
 
-后端不自动读 `.env`，按需在启动命令或 PM2 里传：
+后端不自动加载根目录 `.env`，需通过 shell 或 PM2 传入：
 
-- 网页：`PORT`（默认 `3001`，PM2 里是 `3210`）、`HOST`（默认 `0.0.0.0`，挂在 Caddy 后面建议 `127.0.0.1`）、`MAX_ROOMS`（默认 `200`）、`WEB_DIST`（默认 `src/frontend/dist`）、`ALLOWED_ORIGINS`（同源部署留空）
-- 终端：`TUI_PORT`（默认 `2333`）、`TUI_HOST`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）
+- 网页服务：`PORT`（默认 `3001`，PM2 为 `3210`）、`HOST`（默认 `0.0.0.0`，反代后可设为 `127.0.0.1`）、`MAX_ROOMS`（默认 `200`）、`WEB_DIST`（默认 `src/frontend/dist`）、`ALLOWED_ORIGINS`（同源部署留空）
+- 终端服务：`TUI_PORT`（默认 `2333`）、`TUI_HOST`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）
 
 ## 常用脚本
 
 ```bash
-pnpm test       # 回归测试
+pnpm test       # 运行单元测试与回归测试
 pnpm typecheck  # 后端 + 前端 + TUI 类型检查
-pnpm sweep      # 脚本跑完 6 条赛道，验证都能过（可指定赛道如 pnpm sweep woods-02）
-pnpm smoke      # 三客户端联机端到端测试（需先 build 并启动服务）
+pnpm sweep      # 用脚本跑完 6 条赛道，验证可正常通关（可接赛道名如 woods-02）
+pnpm smoke      # 三客户端端到端联机测试（需先 build 并启动服务）
 ```
