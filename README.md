@@ -65,7 +65,7 @@ game.example.com {
 
 后端不自动加载根目录 `.env`，需通过 shell 或 PM2 传入：
 
-- 网页服务：`PORT`（默认 `3001`，PM2 为 `3210`）、`HOST`（默认 `0.0.0.0`，反代后可设为 `127.0.0.1`）、`MAX_ROOMS`（默认 `200`）、`WEB_DIST`（默认 `src/frontend/dist`）、`ALLOWED_ORIGINS`（同源部署留空）
+- 网页服务：`PORT`（默认 `3001`，PM2 为 `3210`）、`HOST`（默认 `0.0.0.0`，反代后可设为 `127.0.0.1`）、`MAX_ROOMS`（默认 `200`）、`MAX_CONNECTIONS`（默认 `600`）、`WEB_DIST`（默认 `src/frontend/dist`）、`ALLOWED_ORIGINS`（同源部署留空）
 - 终端服务：`TUI_PORT`（默认 `2333`）、`TUI_HOST`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）、`TUI_BOTS`（`1` / `0`，默认 `1`；设 `0` 时新连接默认关闭 bot，游戏中按 `B` 仍可临时开启）
 
 ## 常用脚本

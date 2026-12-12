@@ -61,3 +61,36 @@ func TestTelnetRoomAcceptsTwoRidersAndDrawsGhosts(t *testing.T) {
 	// running on the shared course.
 	readUntil(t, first, "[P2]", 5*time.Second)
 }
+
+func TestWriteDeadlineUnblocksAStalledClient(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	// Nobody reads from the other end, so this write must time out instead of
+	// pinning the render loop forever.
+	started := time.Now()
+	err := writeWithDeadline(server, strings.Repeat("x", 2048), 40*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected a write timeout")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("write deadline took too long: %v", elapsed)
+	}
+}
+
+func TestClientWriteClosesDoneWhenThePeerIsGone(t *testing.T) {
+	socket, peer := net.Pipe()
+	_ = peer.Close()
+	defer socket.Close()
+
+	conn := &clientConn{socket: socket, done: make(chan struct{})}
+	if conn.write("hello") {
+		t.Fatal("expected the write to fail")
+	}
+	select {
+	case <-conn.done:
+	default:
+		t.Fatal("a failed write must signal the connection to stop")
+	}
+}

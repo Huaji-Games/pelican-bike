@@ -14,6 +14,10 @@ import (
 const (
 	maxConnections = 24
 	idleTimeout    = 10 * time.Minute
+	writeTimeout   = 2 * time.Second
+	// Server shutdown must not let a handful of stalled clients hold the
+	// process open for one write timeout each.
+	closeWriteTimeout = 400 * time.Millisecond
 	// 15 fps keeps telnet bandwidth sane while still feeling alive. The
 	// simulation is time-based, so a slow client never changes physics.
 	frameInterval = time.Second / 15
@@ -58,6 +62,26 @@ type clientConn struct {
 	previous  []string
 	done      chan struct{}
 	closeOnce sync.Once
+}
+
+// writeWithDeadline prevents one client that stops reading from pinning the
+// render goroutine forever. A timed-out write is fatal for that connection.
+func writeWithDeadline(conn net.Conn, text string, timeout time.Duration) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	_, err := io.WriteString(conn, text)
+	_ = conn.SetWriteDeadline(time.Time{})
+	return err
+}
+
+func (c *clientConn) write(text string) bool {
+	if err := writeWithDeadline(c.socket, text, writeTimeout); err != nil {
+		c.closeOnce.Do(func() { close(c.done) })
+		_ = c.socket.Close()
+		return false
+	}
+	return true
 }
 
 // StartTuiServer listens on the requested address and returns a handle used by
@@ -138,7 +162,7 @@ func (s *TuiServer) accept(socket net.Conn) {
 	}
 	if len(s.conns) >= maxConnections {
 		s.mu.Unlock()
-		_, _ = io.WriteString(socket, "Server is full, please try again later.\r\n")
+		_ = writeWithDeadline(socket, "Server is full, please try again later.\r\n", closeWriteTimeout)
 		socket.Close()
 		return
 	}
@@ -174,8 +198,9 @@ func (s *TuiServer) Close() {
 			_ = listener.Close()
 		}
 		for _, conn := range conns {
-			_, _ = io.WriteString(conn.socket, leaveScreen)
+			_ = writeWithDeadline(conn.socket, leaveScreen, closeWriteTimeout)
 			conn.closeOnce.Do(func() { close(conn.done) })
+			_ = conn.socket.Close()
 		}
 	})
 
@@ -245,12 +270,18 @@ func (c *clientConn) run() {
 	}
 
 	// Ask the client for character-at-a-time input and no local echo.
-	_, _ = c.socket.Write([]byte{255, 251, 1, 255, 251, 3}) // IAC WILL ECHO, IAC WILL SGA
-	_, _ = io.WriteString(c.socket, enterScreen)
+	if !c.write(string([]byte{255, 251, 1, 255, 251, 3})) { // IAC WILL ECHO, IAC WILL SGA
+		return
+	}
+	if !c.write(enterScreen) {
+		return
+	}
 
 	c.previous = make([]string, Rows)
 	log.Printf("[tui] %s joined", c.label)
-	c.paint()
+	if !c.paint() {
+		return
+	}
 
 	input := make(chan string, 16)
 	go c.readLoop(input)
@@ -273,7 +304,9 @@ func (c *clientConn) run() {
 			lastTick = now
 			c.game.SetPeers(c.srv.peerSnapshots(c))
 			c.game.Tick(dt)
-			c.paint()
+			if !c.paint() {
+				return
+			}
 			if time.Since(lastInput) > idleTimeout {
 				c.quit()
 				return
@@ -312,7 +345,7 @@ func (c *clientConn) readLoop(input chan<- string) {
 }
 
 // paint writes only the rows that changed since the last frame.
-func (c *clientConn) paint() {
+func (c *clientConn) paint() bool {
 	lines := c.game.Frame()
 	var output strings.Builder
 	for row, line := range lines {
@@ -327,13 +360,14 @@ func (c *clientConn) paint() {
 		output.WriteString(";1H")
 		output.WriteString(line)
 	}
-	if output.Len() > 0 {
-		_, _ = io.WriteString(c.socket, output.String())
+	if output.Len() == 0 {
+		return true
 	}
+	return c.write(output.String())
 }
 
 func (c *clientConn) quit() {
-	_, _ = io.WriteString(c.socket, leaveScreen+copyFor(c.game.Language()).Exit+"\r\n")
+	_ = c.write(leaveScreen + copyFor(c.game.Language()).Exit + "\r\n")
 }
 
 func (c *clientConn) handleInput(text string) bool {

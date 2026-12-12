@@ -67,7 +67,7 @@ const io = new IOServer<
   maxHttpBufferSize: 100_000,
 });
 
-registerHandlers(io, manager);
+registerHandlers(io, manager, { maxConnections: config.maxConnections });
 
 const shutdown = async (signal: string): Promise<void> => {
   app.log.info({ signal }, 'shutting down');
