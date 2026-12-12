@@ -10,7 +10,7 @@
 
 ## 本地运行
 
-环境要求：**Node.js 22+**、**pnpm 12.8.1**（可用 `corepack enable` 自动匹配）。
+环境要求：**Node.js 22+**、**pnpm 12.8.1**（可用 `corepack enable` 自动匹配），以及 **Go 1.26+**（仅终端跑酷模式使用）。
 
 ```bash
 pnpm install
@@ -25,7 +25,7 @@ pnpm start        # 默认 http://localhost:3001，前后端同源
 ```
 
 - 单人调试联机时，可用 `pnpm bots -- --me feet` 拉起补位 Bot 自动凑齐三人。
-- 终端跑酷模式是独立进程，需单独运行 `pnpm dev:tui`（开发）或 `pnpm --filter @pelicant/tui start`（生产），本地连接 `telnet 127.0.0.1 2333`。
+- 终端跑酷模式是独立的 Go 单二进制进程：开发时运行 `pnpm dev:tui`，生产构建用 `pnpm build:tui`，然后直接运行 `./src/tui/dist/pelicant-tui`。本地连接 `telnet 127.0.0.1 2333`。
 
 ## 部署
 
@@ -33,7 +33,7 @@ pnpm start        # 默认 http://localhost:3001，前后端同源
 
 ### PM2 + Caddy
 
-服务器上准备好 Node.js 22+、pnpm 和 PM2 后执行：
+服务器上准备好 Node.js 22+、pnpm、Go 1.26+ 和 PM2 后执行：
 
 ```bash
 pnpm install --frozen-lockfile
@@ -42,7 +42,7 @@ pm2 startOrReload ecosystem.config.cjs --update-env
 pm2 save
 ```
 
-[`ecosystem.config.cjs`](ecosystem.config.cjs) 会启动网页服务（默认 `3210`）与终端服务（默认 `2333`）。启动后可通过 `curl http://127.0.0.1:3210/api/health` 检查状态。
+[`ecosystem.config.cjs`](ecosystem.config.cjs) 会启动网页服务（默认 `3210`）与终端服务（默认 `2333`）。终端服务是 `pnpm build` 生成的 Go 单二进制 `src/tui/dist/pelicant-tui`，由 PM2 直接拉起。启动后可通过 `curl http://127.0.0.1:3210/api/health` 检查状态。
 
 对外访问推荐使用 **Caddy** 做反向代理，自动配置 HTTPS 且原生支持 WebSocket：
 
@@ -56,10 +56,10 @@ game.example.com {
 
 ### GitHub Actions 自动部署
 
-仓库已包含 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推送到 `main` 分支会自动完成测试、构建、`rsync` 上传并重载 PM2。在仓库 `Settings → Secrets and variables → Actions` 配置以下参数即可：
+仓库已包含 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推送到 `main` 分支会自动完成测试、构建、`rsync` 上传并重载 PM2。工作流会安装 Go 并在 CI 中交叉编译 Linux 版 TUI 二进制。在仓库 `Settings → Secrets and variables → Actions` 配置以下参数即可：
 
 - **Secrets**：`DEPLOY_HOST`、`DEPLOY_USER`、`SSH_PRIVATE_KEY`（必填）；`SSH_KNOWN_HOSTS`、`SSH_PORT`（可选，默认 `22`）
-- **Variables**：`DEPLOY_PATH`（必填，需为本游戏专用的绝对路径，`rsync --delete` 会清理多余文件）；`DEPLOY_PORT`（默认 `3210`）、`DEPLOY_HOST_BIND`（默认 `127.0.0.1`）、`TUI_PORT`（默认 `2333`）
+- **Variables**：`DEPLOY_PATH`（必填，需为本游戏专用的绝对路径，`rsync --delete` 会清理多余文件）；`DEPLOY_PORT`（默认 `3210`）、`DEPLOY_HOST_BIND`（默认 `127.0.0.1`）、`TUI_PORT`（默认 `2333`）、`TUI_HOST_BIND`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）
 
 ### 常用环境变量
 
@@ -71,8 +71,10 @@ game.example.com {
 ## 常用脚本
 
 ```bash
-pnpm test       # 运行单元测试与回归测试
-pnpm typecheck  # 后端 + 前端 + TUI 类型检查
+pnpm test       # 运行后端单元测试与 Go TUI 测试
+pnpm typecheck  # 后端 + 前端类型检查，以及 Go TUI 的 go vet
+pnpm build:tui  # 只构建终端跑酷模式的单二进制
+pnpm test:tui   # 只运行 Go TUI 测试
 pnpm sweep      # 用脚本跑完 6 条赛道，验证可正常通关（可接赛道名如 woods-02）
 pnpm smoke      # 三客户端端到端联机测试（需先 build 并启动服务）
 ```
