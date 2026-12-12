@@ -63,17 +63,6 @@ export interface PhysicsConfig {
    *  launch room is checked per obstacle in scripts/map-fairness.mjs. */
   jumpVelocity: number;
   jumpCooldownMs: number;
-  /** How far the bike must travel to count as "getting somewhere". A stall is
-   *  judged by this distance, not by wheel contact: hopping in place at the foot
-   *  of a rock still gets nowhere, and it must count too. */
-  pinTravel: number;
-  /** How long a rider may stall while pedalling before being shoved back. */
-  pinHoldMs: number;
-  /** Lockout after that bump, so a held pedal cannot rattle the bike. */
-  pinCooldownMs: number;
-  /** How far back the bike is set down after being pinned, in pixels. Enough to
-   *  build real speed again, small enough to read as a shove off the rock. */
-  pinBackoff: number;
   beakReach: number;
   crashAngle: number;
   crashDelayMs: number;
@@ -138,10 +127,6 @@ export const PHYSICS: PhysicsConfig = {
   rollbackMaxSpeed: 150,
   jumpVelocity: 9.2,
   jumpCooldownMs: 350,
-  pinTravel: 14,
-  pinHoldMs: 700,
-  pinCooldownMs: 500,
-  pinBackoff: 190,
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,

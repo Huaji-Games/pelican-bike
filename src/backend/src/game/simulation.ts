@@ -79,12 +79,6 @@ export class Simulation {
   private jumpCount = 0;
   private tippedForMs = 0;
   private resetGuardMs = 0;
-  /** How long the rider has been going nowhere while asking to pedal. */
-  private pinMs = 0;
-  /** The x this stall is measured from; set when the bike makes real progress. */
-  private pinX = 0;
-  /** Lockout after a shove, so a held pedal cannot rattle the bike. */
-  private shoveCooldownMs = 0;
   /** Time left of the frozen "you died" beat before the respawn. */
   private holdMs = 0;
   /** Time left of an explosion flight. While this runs the bike is airborne and
@@ -128,7 +122,6 @@ export class Simulation {
     });
     this.rear = this.makeWheel(startX - config.wheelBase / 2, startY + config.wheelOffsetY, filter);
     this.front = this.makeWheel(startX + config.wheelBase / 2, startY + config.wheelOffsetY, filter);
-    this.pinX = startX;
 
     const axle = (offsetX: number, wheel: Matter.Body): Matter.Constraint =>
       Constraint.create({
@@ -208,8 +201,6 @@ export class Simulation {
     }
 
     Engine.update(this.engine, ms);
-    this.holdSpeedCap();
-    this.updatePinRecovery(input, ms);
     this.updateHazards();
     // A blast that started this tick already set its own spin, so leave it
     // alone: the airborne cap exists to stop a held lean from flipping the
@@ -398,84 +389,6 @@ export class Simulation {
     return bodies;
   }
 
-  /**
-   * Being pinned is judged by distance made good, not by contact.
-   *
-   * A bike leaning on a rock has no speed, and a bike hopping in place at the
-   * foot of one has speed but still gets nowhere — the drive only engages on the
-   * ground, and every hop spends its whole flight in the air. Both cases are the
-   * same dead end for the rider: no run-up, so the only arc left is a hop on the
-   * spot, which a 90 px barrier shrugs off. So the rule watches the meter that
-   * matters, "did I get anywhere since the last check", and answers a stall with
-   * a shove back down the road. The check spans a whole window rather than a
-   * single frame: a hop on the spot drifts forward in the air and back again on
-   * landing, and that wobble is bigger than the distance that counts as progress,
-   * so a per-frame test keeps seeing movement in something that is going nowhere.
-   * Standing still still gets you nowhere: the pursuer keeps closing while the
-   * bike rolls back into place.
-   */
-  private updatePinRecovery(input: SimInput, ms: number): void {
-    this.shoveCooldownMs = Math.max(0, this.shoveCooldownMs - ms);
-    const reset = this.resetGuardMs > 0 || this.shoveCooldownMs > 0 || this.blastMs > 0 || this.holdMs > 0;
-    if (reset || !input.pedal) {
-      this.pinMs = 0;
-      this.pinX = this.chassis.position.x;
-      return;
-    }
-    this.pinMs += ms;
-    if (this.pinMs < this.config.pinHoldMs) return;
-    const gained = this.chassis.position.x - this.pinX;
-    this.pinMs = 0;
-    this.pinX = this.chassis.position.x;
-    if (gained > this.config.pinTravel) return;
-    this.shoveCooldownMs = this.config.pinCooldownMs;
-    this.rollBack(this.config.pinBackoff);
-  }
-
-  /**
-   * Set the bike back down on the road, `distance` behind where it is now.
-   *
-   * Used only for a blocked rider: a bike leaning on a rock has no run-up, and
-   * without one the only arc left is a hop on the spot, which a 90 px barrier
-   * shrugs off. Rolling back a bike length or two gives the jump somewhere to
-   * start from. Dead bodies use respawn(), which also clears the hazards.
-   */
-  private rollBack(distance: number): void {
-    const targetX = Math.max(this.map.spawn.x, this.chassis.position.x - distance);
-    const x = this.nearestRoadX(targetX);
-    const ground = this.groundAt(x);
-    if (ground === null) return;
-    const y = ground - this.config.wheelRadius - this.config.wheelOffsetY;
-    const angle = this.supportAngleAt(x);
-    const half = this.config.wheelBase / 2;
-    this.driveSpeed = 0;
-    this.bodyLean = 0;
-    this.tippedForMs = 0;
-    this.jumpCooldownMs = 0;
-    this.pinMs = 0;
-    this.pinX = x;
-
-    Body.setPosition(this.chassis, { x, y });
-    Body.setAngle(this.chassis, angle);
-    Body.setVelocity(this.chassis, { x: 0, y: 0 });
-    Body.setAngularVelocity(this.chassis, 0);
-    this.chassis.force.x = this.chassis.force.y = this.chassis.torque = 0;
-
-    for (const [wheel, offset] of [
-      [this.rear, -half],
-      [this.front, half],
-    ] as const) {
-      Body.setPosition(wheel, {
-        x: x + Math.cos(angle) * offset,
-        y: y + Math.sin(angle) * offset + this.config.wheelOffsetY,
-      });
-      Body.setAngle(wheel, 0);
-      Body.setVelocity(wheel, { x: 0, y: 0 });
-      Body.setAngularVelocity(wheel, 0);
-      wheel.force.x = wheel.force.y = wheel.torque = 0;
-    }
-  }
-
   private updateHazards(): void {
     for(const hazard of this.hazards){
       const active=hazardPhase(hazard.obstacle,this.elapsed*1000)==='active';
@@ -565,8 +478,8 @@ export class Simulation {
    * resting on something is not — the wheels are in the air and pedalling only
    * makes it wriggle. Treating the second as the first would let a rider crawl up
    * and over a solid obstacle by holding the throttle, which turns every wall into
-   * a ramp; the way out of a beached bike is the recovery in updatePinRecovery,
-   * which sets it back down with a run-up.
+   * a ramp; the way out of a beached bike is reversing and taking another run at
+   * it, or jumping, both of which the rider controls.
    */
   private wheelGrounded(wheel: Matter.Body): boolean {
     const slope=this.supportAngleAt(wheel.position.x);
@@ -578,8 +491,7 @@ export class Simulation {
   /**
    * The frame itself is resting on something, which is how a bike straddling a
    * rock ends up: the body sits on the crest with both wheels hanging over the
-   * sides. Nothing here drives, but it does mean the bike is not falling, and a
-   * rider in that state has to be got out rather than left balanced forever.
+   * sides. Nothing here drives, but it does mean the bike is not falling.
    */
   private bodyGrounded(): boolean {
     const slope=this.supportAngle();
@@ -607,41 +519,9 @@ export class Simulation {
       sum + w.mass * ((w.position.x-this.chassis.position.x)**2 + (w.position.y-this.chassis.position.y)**2), 0);
   }
 
-  /**
-   * A hard ceiling on how fast the rig may travel *along the road*.
-   *
-   * `maxSpeed` and `downhillMaxSpeed` are what the drive aims for, but they only
-   * steer `driveSpeed`: gravity is applied to the bodies by the engine every step
-   * regardless, so a long descent collects speed nobody asked for. On the woods a
-   * bike reached ~1170px/s against a promised 860 and arrived at the next landing
-   * faster than any posture could absorb — the crash was baked in several seconds
-   * earlier, which is exactly how "I cannot get through this" feels.
-   *
-   * Only the tangential part is trimmed. The speed of a hop is vertical, and
-   * scaling that would shorten jumps that the courses were checked against.
-   */
-  private holdSpeedCap(): void {
-    const slope = this.supportAngle();
-    const tangent = { x: Math.cos(slope), y: Math.sin(slope) };
-    const v = this.assemblyVelocity();
-    const along = v.x * tangent.x + v.y * tangent.y;
-    const cap = this.config.downhillMaxSpeed / 60;
-    const floor = -this.config.rollbackMaxSpeed / 60;
-    const over = clamp(along, floor, cap) - along;
-    if (Math.abs(over) < 1e-6) return;
-    const shared = over / 3;
-    for (const body of [this.chassis, this.rear, this.front]) {
-      Body.setVelocity(body, {
-        x: body.velocity.x + shared * tangent.x,
-        y: body.velocity.y + shared * tangent.y,
-      });
-    }
-    this.driveSpeed = clamp(this.driveSpeed, -this.config.rollbackMaxSpeed, this.config.downhillMaxSpeed);
-  }
-
   private applyDrive(pedal: boolean, dt: number): void {
     // Only a wheel on the ground can push. A frame resting on a rock has nothing
-    // to drive with; the recovery below is what gets that bike out.
+    // to drive with.
     const grounded = this.hasTraction();
     const slope=this.supportAngle();
     // Gravity along the road. Positive slope is a descent, so this pulls the
