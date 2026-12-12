@@ -1,5 +1,12 @@
 import Phaser from 'phaser';
-import type { BikeSnapshot, GameMap, GameSnapshot } from '@pelicant/shared';
+import {
+  findBikeOutfit,
+  findPelicanOutfit,
+  type BikeSnapshot,
+  type GameMap,
+  type GameSnapshot,
+  type RoleOutfits,
+} from '@pelicant/shared';
 import { getSocket } from '../net/socket';
 import { Scenery } from './Scenery';
 import { Chaser } from './Chaser';
@@ -34,6 +41,110 @@ const C = {
   avalancheEdge: 0x7fc6ea,
   drift: 0x9fd0ef,
 } as const;
+
+function hexToInt(hex: string): number {
+  return Number.parseInt(hex.replace('#', ''), 16);
+}
+
+/** Move a colour toward white (t > 0) or black (t < 0). */
+function shade(color: number, t: number): number {
+  const r = (color >> 16) & 0xff;
+  const g = (color >> 8) & 0xff;
+  const b = color & 0xff;
+  const target = t >= 0 ? 255 : 0;
+  const k = Math.min(1, Math.abs(t));
+  const ch = (c: number) => Math.round(c + (target - c) * k);
+  return (ch(r) << 16) | (ch(g) << 8) | ch(b);
+}
+
+/** Blend `a` into `b`: 0 keeps `a`, 1 gives `b`. */
+function mix(a: number, b: number, t: number): number {
+  const k = Math.min(1, Math.max(0, t));
+  const ch = (shift: number) => {
+    const ca = (a >> shift) & 0xff;
+    const cb = (b >> shift) & 0xff;
+    return Math.round(ca + (cb - ca) * k) << shift;
+  };
+  return ch(16) | ch(8) | ch(0);
+}
+
+/** Perceived brightness, 0 = black, 1 = white. */
+function luminance(color: number): number {
+  const r = ((color >> 16) & 0xff) / 255;
+  const g = ((color >> 8) & 0xff) / 255;
+  const b = (color & 0xff) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Per-part colours for the pelican and the bike.
+ *
+ * There is one shared rig, so each part is painted by the player who drives it:
+ * feathers and frame by the body player, flippers and rear wheel by the feet
+ * player, beak and front wheel by the beak player. That way all three picks are
+ * visible at once instead of one player's skin winning over the others. Dark
+ * skins flip the outlines to a pale tint, otherwise a dark bird on a dark tyre
+ * would lose its silhouette.
+ */
+interface OutfitPalette {
+  /** Identity of the combination, reused as a texture-key suffix. */
+  key: string;
+  feather: number;
+  featherDeep: number;
+  wing: number;
+  leg: number;
+  beak: number;
+  beakLight: number;
+  beakDeep: number;
+  frame: number;
+  frameDeep: number;
+  rearHub: number;
+  frontHub: number;
+}
+
+/** Textures baked per outfit combination; dropped when the combination changes. */
+const BIKE_TEXTURE_BASES = [
+  'pelican-frame',
+  'pelican-body',
+  'pelican-head',
+  'pelican-wheel-rear',
+  'pelican-wheel-front',
+] as const;
+
+/** Below this brightness an outline switches from ink to a lighter tint. */
+const DARK_SKIN = 0.22;
+
+function buildPalette(outfits: RoleOutfits | undefined): OutfitPalette {
+  const feet = findPelicanOutfit(outfits?.feet?.pelican);
+  const body = findPelicanOutfit(outfits?.body?.pelican);
+  const beakOutfit = findPelicanOutfit(outfits?.beak?.pelican);
+  const feetBike = findBikeOutfit(outfits?.feet?.bike);
+  const bodyBike = findBikeOutfit(outfits?.body?.bike);
+  const beakBike = findBikeOutfit(outfits?.beak?.bike);
+
+  const feather = hexToInt(body.body);
+  const frame = hexToInt(bodyBike.body);
+  const beakBase = hexToInt(beakOutfit.accent);
+  const darkFeather = luminance(feather) < DARK_SKIN;
+  const darkFrame = luminance(frame) < DARK_SKIN;
+
+  return {
+    key: [feet.id, body.id, beakOutfit.id, feetBike.id, bodyBike.id, beakBike.id].join('.'),
+    feather,
+    featherDeep: darkFeather ? shade(feather, 0.75) : C.ink,
+    wing: darkFeather ? shade(feather, 0.42) : mix(feather, C.wing, 0.5),
+    // Legs and beak keep a hint of the original amber: without it a white or
+    // grey skin stops reading as a pelican.
+    leg: mix(hexToInt(feet.accent), C.beakDeep, 0.35),
+    beak: mix(beakBase, C.beak, 0.45),
+    beakLight: mix(shade(beakBase, 0.25), C.beakLight, 0.45),
+    beakDeep: mix(shade(beakBase, -0.35), C.beakDeep, 0.45),
+    frame,
+    frameDeep: darkFrame ? shade(frame, 0.7) : C.ink,
+    rearHub: mix(hexToInt(feetBike.accent), C.skyDeep, 0.2),
+    frontHub: mix(hexToInt(beakBike.accent), C.skyDeep, 0.2),
+  };
+}
 
 const WHEEL_RADIUS = 24;
 const WHEEL_BASE = 110;
@@ -108,6 +219,11 @@ export class GameScene extends Phaser.Scene {
   };
   /** Baked bike art; created lazily on the first draw and reused after that. */
   private bikeTexturesReady = false;
+  /** Outfit combination the textures currently on disk were baked from. */
+  private textureSuffix = '';
+  /** Colours for the current outfits; rebuilt only when the ids change. */
+  private palette: OutfitPalette = buildPalette(undefined);
+  private paletteKey = '';
   private bikeFrame: Phaser.GameObjects.Image | null = null;
   private bikeBody: Phaser.GameObjects.Image | null = null;
   private bikeHead: Phaser.GameObjects.Image | null = null;
@@ -308,28 +424,35 @@ export class GameScene extends Phaser.Scene {
    *   - wheels  : independent rotation, drawn straight into the main layer
    */
   private drawBike(pose: BikePose): void {
-    this.ensureBikeTextures();
+    const palette = this.refreshPalette();
+    this.ensureBikeTextures(palette);
+    const suffix = palette.key;
 
     // Every part is baked with its local (0,0) placed at BIKE_ORIGIN inside the
     // texture, and its origin is set to the same fraction, so an image's
     // position/rotation is exactly that part's local position/rotation.
     const originFrac = { x: BIKE_ORIGIN.x / BIKE_VIEW_SIZE, y: BIKE_ORIGIN.y / BIKE_VIEW_SIZE };
 
-    const rear = this.rearWheel ??= this.add.image(0, 0, 'pelican-wheel-deep').setDepth(10);
-    const front = this.frontWheel ??= this.add.image(0, 0, 'pelican-wheel-sky').setDepth(10);
+    const rear = this.rearWheel ??= this.add.image(0, 0, `pelican-wheel-rear.${suffix}`).setDepth(10);
+    const front = this.frontWheel ??= this.add.image(0, 0, `pelican-wheel-front.${suffix}`).setDepth(10);
+    this.applyTexture(rear, `pelican-wheel-rear.${suffix}`);
+    this.applyTexture(front, `pelican-wheel-front.${suffix}`);
     rear.setPosition(pose.rearX, pose.rearY).setRotation(pose.rearAngle);
     front.setPosition(pose.frontX, pose.frontY).setRotation(pose.frontAngle);
 
-    const frame = this.bikeFrame ??= this.add.image(0, 0, 'pelican-frame')
+    const frame = this.bikeFrame ??= this.add.image(0, 0, `pelican-frame.${suffix}`)
       .setDepth(11).setOrigin(originFrac.x, originFrac.y);
+    this.applyTexture(frame, `pelican-frame.${suffix}`);
     frame.setPosition(pose.x, pose.y).setRotation(pose.angle);
 
     // Body rides on the bike, then shifts and rolls with the lean.
-    const body = this.bikeBody ??= this.add.image(0, 0, 'pelican-body')
+    const body = this.bikeBody ??= this.add.image(0, 0, `pelican-body.${suffix}`)
       .setDepth(12).setOrigin(originFrac.x, originFrac.y);
+    this.applyTexture(body, `pelican-body.${suffix}`);
 
-    const head = this.bikeHead ??= this.add.image(0, 0, 'pelican-head')
+    const head = this.bikeHead ??= this.add.image(0, 0, `pelican-head.${suffix}`)
       .setDepth(13).setOrigin(HEAD_ORIGIN.x / HEAD_VIEW_SIZE, HEAD_ORIGIN.y / HEAD_VIEW_SIZE);
+    this.applyTexture(head, `pelican-head.${suffix}`);
 
     const now = performance.now();
     const jab = Math.max(0, (this.beakUntil - now) / 180);
@@ -377,16 +500,47 @@ export class GameScene extends Phaser.Scene {
     const base = toWorld(NECK_BASE_X, NECK_BASE_Y);
     const neck = this.neckGfx ??= this.add.graphics().setDepth(12.5);
     neck.clear();
-    neck.lineStyle(NECK_OUTLINE, C.ink, 1);
+    neck.lineStyle(NECK_OUTLINE, palette.featherDeep, 1);
     neck.lineBetween(base.x, base.y, headAt.x, headAt.y);
-    neck.lineStyle(NECK_WIDTH, C.snow, 1);
+    neck.lineStyle(NECK_WIDTH, palette.feather, 1);
     neck.lineBetween(base.x, base.y, headAt.x, headAt.y);
   }
 
-  /** Bake the static bike art into textures once per scene. */
-  private ensureBikeTextures(): void {
-    if (this.bikeTexturesReady) return;
+  /**
+   * Colours for the current outfit set.
+   *
+   * Only rebuilt when the ids actually change: outfits are locked once the race
+   * starts, so this runs a couple of times per match rather than per frame.
+   */
+  private refreshPalette(): OutfitPalette {
+    const next = buildPalette(this.curr?.outfits);
+    if (next.key === this.paletteKey) return this.palette;
+
+    // Drop the previous bake so a player cycling through skins in the lobby
+    // cannot pile up textures: each combination is five 320px textures.
+    if (this.paletteKey) {
+      for (const base of BIKE_TEXTURE_BASES) this.textures.remove(`${base}.${this.paletteKey}`);
+    }
+    this.paletteKey = next.key;
+    this.palette = next;
+    return next;
+  }
+
+  /** Point a baked image at another texture, but only when it really changed. */
+  private applyTexture(image: Phaser.GameObjects.Image | null, key: string): void {
+    if (image && image.texture.key !== key) image.setTexture(key);
+  }
+
+  /**
+   * Bake the static bike art into textures.
+   *
+   * The key carries the outfit combination, so new colours bake into fresh
+   * textures instead of mutating ones live images still point at.
+   */
+  private ensureBikeTextures(p: OutfitPalette): void {
+    if (this.bikeTexturesReady && this.textureSuffix === p.key) return;
     this.bikeTexturesReady = true;
+    this.textureSuffix = p.key;
 
     const bake = (key: string, draw: (g: Phaser.GameObjects.Graphics) => void, w: number, h: number, ox: number, oy: number) => {
       if (this.textures.exists(key)) return;
@@ -399,27 +553,28 @@ export class GameScene extends Phaser.Scene {
 
     const S = BIKE_VIEW_SIZE;
     const O = BIKE_ORIGIN;
+    const k = p.key;
 
     // Frame + handlebar + saddle, drawn around the bike's own origin.
-    bake('pelican-frame', (g) => {
-      g.lineStyle(9, C.ink, 1); this.traceFrame(g);
-      g.lineStyle(4, C.skyDeep, 1); this.traceFrame(g);
-      g.lineStyle(5, C.ink, 1);
+    bake(`pelican-frame.${k}`, (g) => {
+      g.lineStyle(9, p.frameDeep, 1); this.traceFrame(g);
+      g.lineStyle(4, p.frame, 1); this.traceFrame(g);
+      g.lineStyle(5, p.frameDeep, 1);
       g.lineBetween(34, -14, 30, -30);
       g.lineBetween(24, -31, 36, -29);
-      g.fillStyle(C.ink, 1).fillRoundedRect(-14, -12, 22, 7, 3);
+      g.fillStyle(p.frameDeep, 1).fillRoundedRect(-14, -12, 22, 7, 3);
     }, S, S, O.x, O.y);
 
     // Pelican body: tail, torso, wing and legs, all relative to the bike. The
     // neck is NOT baked — it has to stretch with the jab, so it is stroked live.
-    bake('pelican-body', (g) => {
-      g.fillStyle(C.ink, 1).fillTriangle(-30, -32, -62, -46, -44, -16);
-      g.fillStyle(C.snow, 1).fillTriangle(-32, -31, -56, -42, -43, -19);
-      g.fillStyle(C.ink, 1).fillEllipse(-8, -30, 64, 44);
-      g.fillStyle(C.snow, 1).fillEllipse(-8, -30, 56, 36);
-      g.fillStyle(C.wing, 1).fillEllipse(-11, -31, 38, 22);
-      g.lineStyle(2.5, C.ink, 0.9).strokeEllipse(-11, -31, 38, 22);
-      g.lineStyle(4, C.beakDeep, 1);
+    bake(`pelican-body.${k}`, (g) => {
+      g.fillStyle(p.featherDeep, 1).fillTriangle(-30, -32, -62, -46, -44, -16);
+      g.fillStyle(p.feather, 1).fillTriangle(-32, -31, -56, -42, -43, -19);
+      g.fillStyle(p.featherDeep, 1).fillEllipse(-8, -30, 64, 44);
+      g.fillStyle(p.feather, 1).fillEllipse(-8, -30, 56, 36);
+      g.fillStyle(p.wing, 1).fillEllipse(-11, -31, 38, 22);
+      g.lineStyle(2.5, p.featherDeep, 0.9).strokeEllipse(-11, -31, 38, 22);
+      g.lineStyle(4, p.leg, 1);
       g.lineBetween(-4, -12, 0, 10);
       g.lineBetween(6, -12, 2, 10);
     }, S, S, O.x, O.y);
@@ -427,22 +582,22 @@ export class GameScene extends Phaser.Scene {
     // Head, beak and eye as one sprite. Its local (0,0) is the neck tip, so the
     // head is drawn at (HEAD_OFFSET_X, HEAD_OFFSET_Y) from that point, matching
     // where the old vector version put it.
-    bake('pelican-head', (g) => {
+    bake(`pelican-head.${k}`, (g) => {
       const hx = HEAD_OFFSET_X;
       const hy = HEAD_OFFSET_Y;
-      g.fillStyle(C.ink, 1).fillCircle(hx, hy, 16);
-      g.fillStyle(C.snow, 1).fillCircle(hx, hy, 12);
+      g.fillStyle(p.featherDeep, 1).fillCircle(hx, hy, 16);
+      g.fillStyle(p.feather, 1).fillCircle(hx, hy, 12);
       // Beak: authored around the head, extending to the right.
-      g.fillStyle(C.beakDeep, 1).fillTriangle(hx + 8, hy - 8, hx + 72, hy + 4, hx + 10, hy + 10);
-      g.fillStyle(C.beak, 1).fillTriangle(hx + 10, hy - 5, hx + 67, hy + 4, hx + 12, hy + 7);
-      g.fillStyle(C.beakLight, 1).fillTriangle(hx + 14, hy + 4, hx + 58, hy + 7, hx + 16, hy + 16);
-      g.lineStyle(2, C.beakDeep, 0.9).lineBetween(hx + 12, hy + 7, hx + 62, hy + 5);
-      g.fillStyle(C.ink, 1).fillCircle(hx + 5, hy - 4, 2.6);
+      g.fillStyle(p.beakDeep, 1).fillTriangle(hx + 8, hy - 8, hx + 72, hy + 4, hx + 10, hy + 10);
+      g.fillStyle(p.beak, 1).fillTriangle(hx + 10, hy - 5, hx + 67, hy + 4, hx + 12, hy + 7);
+      g.fillStyle(p.beakLight, 1).fillTriangle(hx + 14, hy + 4, hx + 58, hy + 7, hx + 16, hy + 16);
+      g.lineStyle(2, p.beakDeep, 0.9).lineBetween(hx + 12, hy + 7, hx + 62, hy + 5);
+      g.fillStyle(p.featherDeep, 1).fillCircle(hx + 5, hy - 4, 2.6);
     }, HEAD_VIEW_SIZE, HEAD_VIEW_SIZE, HEAD_ORIGIN.x, HEAD_ORIGIN.y);
 
-    // Wheels, one per accent colour.
-    bake('pelican-wheel-deep', (g) => this.drawWheel(g, 0, 0, C.skyDeep), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
-    bake('pelican-wheel-sky', (g) => this.drawWheel(g, 0, 0, C.sky), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
+    // Wheels: tyre and spokes are shared, only the hub follows the outfit.
+    bake(`pelican-wheel-rear.${k}`, (g) => this.drawWheel(g, 0, 0, p.rearHub), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
+    bake(`pelican-wheel-front.${k}`, (g) => this.drawWheel(g, 0, 0, p.frontHub), WHEEL_VIEW, WHEEL_VIEW, WHEEL_VIEW / 2, WHEEL_VIEW / 2);
   }
 
   private traceFrame(g: Phaser.GameObjects.Graphics): void {

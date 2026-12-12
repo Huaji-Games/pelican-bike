@@ -31,6 +31,8 @@ export interface ClientToServerEvents {
   'session:resume': (payload: { token: string }, ack: Ack<SessionInfo>) => void;
   'player:role': (payload: { role: Role }, ack: Ack<null>) => void;
   'player:ready': (payload: { ready: boolean }, ack: Ack<null>) => void;
+  /** Cosmetics are lobby-only; either half can be sent on its own. */
+  'player:outfit': (payload: { pelican?: string; bike?: string }, ack: Ack<null>) => void;
   'game:start': (ack: Ack<null>) => void;
   'game:rematch': (ack: Ack<null>) => void;
   /** Advance to the course after the one just won. */

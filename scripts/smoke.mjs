@@ -1,4 +1,4 @@
-import {jumpTargets,shouldPedal,balanceInput} from './course-driver.mjs';
+import {createDriverState,driveInput,hazardsOf} from './course-driver.mjs';
 // End-to-end smoke test: three socket.io clients create a room, pick roles,
 // ready up, start a match, pedal/jump, and expect a win.
 //
@@ -53,11 +53,14 @@ try {
   log('match started');
 
   // Ask the server for its default course instead of hard-coding an id, so the
-  // smoke test keeps working when the course list changes.
+  // smoke test keeps working when the course list changes. The server hands out
+  // the inflated map (terrain as {from,to} segments), which is exactly what the
+  // shared planner reads.
   const list=await (await fetch(URL+'/api/maps')).json();
   const mapId=Array.isArray(list?.maps)&&list.maps[0]?list.maps[0]:'coast-01';
   const map=await (await fetch(URL+'/api/maps/'+mapId)).json();
-  const targets=jumpTargets(map);
+  const hazards=hazardsOf(map);
+  const state=createDriverState();
   let latest = null;
   let finish = null;
   feet.on('game:state', (snapshot) => {
@@ -69,45 +72,56 @@ try {
   });
 
   let seq = 0;
-  const send = (socket, action, pressed) => {
+  // The server holds the last press, so inputs are state rather than events.
+  // They are still resent periodically: the room clears held inputs on its own
+  // transitions (countdown -> racing), and a client that only ever sent changes
+  // would never recover the press it thought was already down.
+  const held = {pedal:false, leanLeft:false, leanRight:false, jump:false};
+  const sentAt = {pedal:0, leanLeft:0, leanRight:0, jump:0};
+  const send = (socket, action, pressed, now) => {
+    if (held[action] === pressed && now - sentAt[action] < 200) return;
+    held[action] = pressed;
+    sentAt[action] = now;
     seq += 1;
     socket.emit('game:input', { seq, action, pressed });
   };
 
-  const pedalTimer = setInterval(() => send(feet, 'pedal', !latest || shouldPedal(map,latest.bike)), 80);
-  let lastJumpAt = 0;
+  // Same planner the course sweep uses: the smoke test is checking that three
+  // clients can drive one bike through the socket layer, not that a crude
+  // distance heuristic happens to survive the course.
   let previousAngle = 0;
-  let previousTime = 0;
-  let angularSpeed = 0;
-  feet.on('game:state', state => {
-    const seconds = (state.elapsedMs - previousTime)/1000;
-    if(seconds>0) angularSpeed = Math.atan2(Math.sin(state.bike.angle-previousAngle),Math.cos(state.bike.angle-previousAngle))/seconds;
-    previousAngle=state.bike.angle; previousTime=state.elapsedMs;
-  });
-  const jumpTimer = setInterval(() => {
+  let previousMs = 0;
+  let lastAt = Date.now();
+  const driverTimer = setInterval(() => {
+    const now = Date.now();
+    const dtMs = Math.min(60, now - lastAt);
+    lastAt = now;
     if (!latest) return;
-    const lean=balanceInput(latest.bike,angularSpeed);
-    send(body,'leanLeft',lean<0);
-    send(body,'leanRight',lean>0);
-    if (!latest.bike.canJump) return;
-    if (Date.now() - lastJumpAt < 700) return;
-    const x = latest.bike.x;
-    if (targets.some(target=>x>target&&x<target+45)) {
-      log('try jump',x,latest.bike.angle);
-      lastJumpAt = Date.now();
-      send(beak, 'jump', true);
-      setTimeout(() => send(beak, 'jump', false), 80);
+    const seconds = (latest.elapsedMs - previousMs) / 1000;
+    if (seconds > 0) {
+      const delta = latest.bike.angle - previousAngle;
+      state.angularSpeed = Math.atan2(Math.sin(delta), Math.cos(delta)) / seconds;
     }
-  }, 30);
+    previousAngle = latest.bike.angle;
+    previousMs = latest.elapsedMs;
+    const input = driveInput(map, latest.bike, hazards, state, dtMs);
+    send(feet, 'pedal', input.pedal, now);
+    send(body, 'leanLeft', input.lean < 0, now);
+    send(body, 'leanRight', input.lean > 0, now);
+    send(beak, 'jump', input.jump, now);
+  }, 16);
 
   const startedAt = Date.now();
   while (!finish && Date.now() - startedAt < TIMEOUT_MS) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 
-  clearInterval(pedalTimer);
-  clearInterval(jumpTimer);
-  send(feet, 'pedal', false);
+  clearInterval(driverTimer);
+  const stoppedAt = Date.now();
+  send(feet, 'pedal', false, stoppedAt);
+  send(body, 'leanLeft', false, stoppedAt);
+  send(body, 'leanRight', false, stoppedAt);
+  send(beak, 'jump', false, stoppedAt);
 
   if (!finish) {
     log('FAIL: no finish event within', TIMEOUT_MS, 'ms');

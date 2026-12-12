@@ -16,9 +16,16 @@ import {
   type RoleActivity,
   type GameSnapshot,
   type RoomPhase,
+  type PlayerOutfit,
+  type RoleOutfits,
   type RoomView,
   type ServerToClientEvents,
   type SocketData,
+  DEFAULT_OUTFIT,
+  isBikeOutfit,
+  isPelicanOutfit,
+  roleOutfitsOf,
+  sameOutfit,
 } from '@pelicant/shared';
 import { Simulation } from '../game/simulation';
 import { DEFAULT_MAP_ID, availableMaps, loadMap } from '../game/maps';
@@ -38,6 +45,7 @@ interface Member {
   role: Role | '';
   ready: boolean;
   connected: boolean;
+  outfit: PlayerOutfit;
   socket: GameSocket;
   pedal: boolean;
   leanLeft: boolean;
@@ -104,6 +112,7 @@ export class Room {
         role: m.role,
         ready: m.ready,
         connected: m.connected,
+        outfit: { ...m.outfit },
         host: id === this.hostId,
       });
     }
@@ -128,6 +137,7 @@ export class Room {
       role: '',
       ready: false,
       connected: true,
+      outfit: { ...DEFAULT_OUTFIT },
       socket,
       pedal: false,
       leanLeft: false,
@@ -208,6 +218,31 @@ export class Room {
     if (!m) fail('not_in_room', '你不在房间中');
     if (ready && !m.role) fail('role_unset', '请先选择角色');
     m.ready = ready;
+    this.broadcastRoom();
+  }
+
+  /**
+   * Change cosmetics. Lobby only, like roles: the race is painted once when the
+   * snapshot with the outfits goes out, so a mid-race change would only affect
+   * the player who made it. Either half of the pick can be sent alone.
+   */
+  setOutfit(playerId: string, patch: Partial<PlayerOutfit>): void {
+    if (this.phase !== 'lobby') fail('game_in_progress', '对局已经开始');
+    const m = this.members.get(playerId);
+    if (!m) fail('not_in_room', '你不在房间中');
+    if (patch === null || typeof patch !== 'object') fail('outfit_invalid', '未知涂装');
+    if (patch.pelican !== undefined && !isPelicanOutfit(patch.pelican)) {
+      fail('outfit_invalid', '未知的鹈鹕涂装');
+    }
+    if (patch.bike !== undefined && !isBikeOutfit(patch.bike)) {
+      fail('outfit_invalid', '未知的单车涂装');
+    }
+    const next: PlayerOutfit = {
+      pelican: patch.pelican ?? m.outfit.pelican,
+      bike: patch.bike ?? m.outfit.bike,
+    };
+    if (sameOutfit(next, m.outfit)) return;
+    m.outfit = next;
     this.broadcastRoom();
   }
 
@@ -479,7 +514,17 @@ export class Room {
   private snapshotWithActivity(): GameSnapshot {
     const snap = this.sim!.snapshot(this.matchId, this.tick, this.phase);
     snap.activity = this.roleActivity();
+    snap.outfits = this.roleOutfits();
     return snap;
+  }
+
+  /** The outfit each seat rides with; empty roles keep the defaults. */
+  private roleOutfits(): RoleOutfits {
+    const entries: { role: Role | ''; outfit: PlayerOutfit }[] = [];
+    for (const m of this.members.values()) {
+      entries.push({ role: m.role, outfit: m.outfit });
+    }
+    return roleOutfitsOf(entries);
   }
 
   private roleActivity(): RoleActivity {

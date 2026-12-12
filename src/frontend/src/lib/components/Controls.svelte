@@ -114,11 +114,14 @@ function actionAt(clientX: number, clientY: number): InputAction | null {
  * degrees relative to the touch coordinates.
  */
 function inExitZone(event: PointerEvent): boolean {
-  return inExitCorner(
-    event.clientX,
-    event.clientY,
-    classifyViewport(window.innerWidth, window.innerHeight),
-  );
+  const info = classifyViewport(window.innerWidth, window.innerHeight);
+  if (!inExitCorner(event.clientX, event.clientY, info)) return false;
+  // The corner belongs to the exit button. Whether this tap was aimed at the
+  // button itself or a few pixels away from it, the button is the only thing
+  // there, so press it for real instead of swallowing the touch: a rider who
+  // aims at the corner expects to leave the match.
+  document.getElementById('hud-exit')?.click();
+  return true;
 }
 
 function gestureDown(event: PointerEvent): void {

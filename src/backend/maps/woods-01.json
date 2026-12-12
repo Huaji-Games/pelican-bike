@@ -306,7 +306,7 @@
   "obstacles": [
     {"type":"tall","x":2717,"width":34,"height":90},
     {"type":"driftwood","x":3049,"width":63,"height":41},
-    {"type":"tall","x":4047,"width":34,"height":90},
+    {"type":"tall","x":3927,"width":34,"height":90},
     {"type":"log","x":4508,"width":75,"height":82},
     {"type":"thorns","x":5612,"width":95,"height":40},
     {"type":"spikes","x":6546,"width":189,"height":22},

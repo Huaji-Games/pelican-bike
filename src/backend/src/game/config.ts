@@ -54,8 +54,26 @@ export interface PhysicsConfig {
   /** Fastest the bike may slide backwards down a hill. Without this cap gravity
    *  feeds its own slide and the bike accelerates off the map backwards. */
   rollbackMaxSpeed: number;
+  /** Upward speed at take-off. Matter.js measures velocity per physics step, not
+   *  per second, so this is not a px/s figure and must be retuned by measuring a
+   *  real hop rather than by arithmetic. At 9.2 the upright hop clears ~140 px
+   *  and hangs for about a second — measured, not guessed (scripts/tmp-jump is the
+   *  harness). The tallest barrier is 90 px, so on the flat a hop clears it with
+   *  room to spare; on a climb the road itself lifts the rider, which is why
+   *  launch room is checked per obstacle in scripts/map-fairness.mjs. */
   jumpVelocity: number;
   jumpCooldownMs: number;
+  /** How far the bike must travel to count as "getting somewhere". A stall is
+   *  judged by this distance, not by wheel contact: hopping in place at the foot
+   *  of a rock still gets nowhere, and it must count too. */
+  pinTravel: number;
+  /** How long a rider may stall while pedalling before being shoved back. */
+  pinHoldMs: number;
+  /** Lockout after that bump, so a held pedal cannot rattle the bike. */
+  pinCooldownMs: number;
+  /** How far back the bike is set down after being pinned, in pixels. Enough to
+   *  build real speed again, small enough to read as a shove off the rock. */
+  pinBackoff: number;
   beakReach: number;
   crashAngle: number;
   crashDelayMs: number;
@@ -118,8 +136,12 @@ export const PHYSICS: PhysicsConfig = {
   // brake itself to a stop on every descent instead of picking up speed.
   coastDrag: 380,
   rollbackMaxSpeed: 150,
-  jumpVelocity: 8,
+  jumpVelocity: 9.2,
   jumpCooldownMs: 350,
+  pinTravel: 14,
+  pinHoldMs: 700,
+  pinCooldownMs: 500,
+  pinBackoff: 190,
   beakReach: 70,
   crashAngle: 1.25,
   crashDelayMs: 400,
@@ -136,5 +158,11 @@ export const PHYSICS: PhysicsConfig = {
   chaseSpeed: 190,
   chaseMaxSpeed: 330,
   chaseStartGap: 1400,
-  chaseDifficultyBias: .085,
+  /** Difficulty scaling, kept gentle on purpose. At .085 the last two courses
+   *  were lost by a rider who crashed twice, and even a clean line had only a
+   *  few seconds to spare: the wolf covered the run faster than a competent
+   *  player could. The course is the challenge — the wolf is the clock that
+   *  stops you standing still, not a second opponent. At .02 the wolf needs
+   *  98.6s on the first course and 89.6s on the last. */
+  chaseDifficultyBias: .02,
 };

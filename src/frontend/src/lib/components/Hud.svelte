@@ -16,6 +16,8 @@
   import {crashLabels} from '../game/crashFeedback';
   import DangerVignette from './DangerVignette.svelte';
   import { chaserAppearance } from '../game/chaserAppearance';
+  import { audioSettings, toggleSound } from '#lib/audio/settings.ts';
+  import { playSfx } from '#lib/audio/sfx.ts';
 
   let {
     onAction,
@@ -54,6 +56,13 @@
 
   const role = $derived<Role | ''>($me?.role ?? '');
   const roleColor = $derived(role ? ROLE_META[role].color : 'var(--c-ink-soft)');
+  const soundOn = $derived($audioSettings.music || $audioSettings.sfx);
+
+  function toggleAudio(): void {
+    toggleSound();
+    // Confirm the new state out loud, but only when turning sound back on.
+    if (!soundOn) playSfx('click');
+  }
 
   // How much of the course the avalanche has already swallowed. The red mass
   // creeps toward the pelican as the gap closes, which reads faster than a number.
@@ -144,7 +153,32 @@
             重连中…
           </span>
         {/if}
-        <button class="icon-btn" type="button" aria-label="退出对局" title="退出对局" onclick={quit}>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label={soundOn ? '关闭声音' : '打开声音'}
+          title={soundOn ? '关闭声音' : '打开声音'}
+          aria-pressed={soundOn}
+          onclick={toggleAudio}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M4 9.5h3l4.5-3.5v12L7 14.5H4z" stroke-linejoin="round" />
+            {#if soundOn}
+              <path d="M15.5 9a4 4 0 0 1 0 6" stroke-linecap="round" />
+              <path d="M18.5 6.5a7.5 7.5 0 0 1 0 11" stroke-linecap="round" />
+            {:else}
+              <path d="m15.5 9.5 5 5M20.5 9.5l-5 5" stroke-linecap="round" />
+            {/if}
+          </svg>
+        </button>
+        <button
+          class="icon-btn"
+          id="hud-exit"
+          type="button"
+          aria-label="退出对局"
+          title="退出对局"
+          onclick={quit}
+        >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
             <path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" stroke-linecap="round" />
             <path d="M10 8 6 12l4 4M6 12h10" stroke-linecap="round" stroke-linejoin="round" />
@@ -157,7 +191,7 @@
       <div class="hud-left">
         {#if role === 'body'}
           <div class="status-pill">
-            {bike?.grounded ? '地面平衡' : '空中修正'} · {Math.round((bike?.angle ?? 0)*180/Math.PI)}°
+            {bike?.grounded ? '贴地' : '腾空'} · {Math.round((bike?.angle ?? 0)*180/Math.PI)}°
             <span class="lean-track" title="重心：左=后仰 右=前倾">
               <!-- Body lean is a held posture, so show where the weight actually is
                    plus a neutral tick, rather than a spring that always centres. -->
@@ -178,10 +212,10 @@
 
         <div class="status-pill">{chaser}距离 {Math.round(chaseGap / 200)} 米</div>
         {#if bike?.hazardImpact}
-          <div class="status-pill">{bike.hazardImpact==='tide'?'海浪冲击 · 车速下降，保持平衡':'荆棘缠轮 · 车速下降，下次起跳越过'}</div>
+          <div class="status-pill">{bike.hazardImpact==='tide'?'海水拍上来了，车速掉了一截，稳住别再翻':'轮子被荆棘缠住了，下一段记得跳过去'}</div>
         {/if}
         {#if bike?.descentRisk !== 'safe' && bike?.descentRisk}
-          <div class="status-pill" style="border-color: #d88435; color: #8d321d">下坡 · 保持车身姿态，注意前方断崖</div>
+          <div class="status-pill" style="border-color: #d88435; color: #8d321d">前面是下坡，压住车头，别冲过头了</div>
         {/if}
         {#if bike?.jumpStatus === 'resetting' && bike.lastCrashReason}
           <div class="status-pill" style="color: #a13624">{crashLabels[bike.lastCrashReason]}</div>

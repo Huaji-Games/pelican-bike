@@ -13,6 +13,31 @@ export interface SimInput {
 
 export type MatchOutcome = { result: 'win' | 'lose'; reason: string };
 
+/**
+ * How much clear road a respawn needs behind it to accelerate again. At the
+ * bike's climb acceleration this is enough to reach jumping speed before the
+ * next cliff, which is the whole point of a respawn that is not a death loop.
+ */
+const RESPAWN_RUNUP = 300;
+/** Road kept clear in front of a respawn, so the rider is never parked on a lip. */
+const RESPAWN_AHEAD = 90;
+/** Margin around obstacle footprints at a respawn point. */
+const RESPAWN_OBSTACLE_CLEAR = 40;
+/** Clear road a respawn wants ahead of it, so the next barrier can be hopped
+ *  rather than bumped into from a standstill. Has to cover a real run-up: a
+ *  barrier 300px out is a wall, not a hop, when the bike starts from rest. */
+const RESPAWN_SHOT = 420;
+/** How far ahead a respawn looks for a cliff it must be able to jump. */
+const RESPAWN_SIGHT = 620;
+/** How early a rider commits to the hop, i.e. road the lip does not get to count. */
+const RESPAWN_JUMP_LEAD = 80;
+/** Flat-ground hop distance per px/s of takeoff speed, measured on the sim. */
+const HOP_REACH = 1.08;
+/** Air the hop must have beyond the far lip, px: enough to clear the wall face. */
+const HOP_LANDING_MARGIN = 120;
+/** Measured flat-ground acceleration from rest, px/s^2. */
+const STANDSTILL_ACCEL = 312;
+
 interface Vec {
   x: number;
   y: number;
@@ -30,7 +55,10 @@ export class Simulation {
   private readonly chassis: Matter.Body;
   private readonly rear: Matter.Body;
   private readonly front: Matter.Body;
-  private readonly terrain: Matter.Body[] = [];
+  /** Static bodies a wheel can rest on: road segments plus every *solid*
+   *  obstacle. Sensors stay out of it, so a spike bed or a wave is never read as
+   *  ground. */
+  private readonly groundBodies: Matter.Body[] = [];
   private readonly hazards: {body:Matter.Body; obstacle:Obstacle; touching:boolean}[] = [];
   /** Spike beds and bombs: contact is resolved immediately rather than per tick. */
   private readonly killers: {body:Matter.Body; obstacle:Obstacle}[] = [];
@@ -51,6 +79,12 @@ export class Simulation {
   private jumpCount = 0;
   private tippedForMs = 0;
   private resetGuardMs = 0;
+  /** How long the rider has been going nowhere while asking to pedal. */
+  private pinMs = 0;
+  /** The x this stall is measured from; set when the bike makes real progress. */
+  private pinX = 0;
+  /** Lockout after a shove, so a held pedal cannot rattle the bike. */
+  private shoveCooldownMs = 0;
   /** Time left of the frozen "you died" beat before the respawn. */
   private holdMs = 0;
   /** Time left of an explosion flight. While this runs the bike is airborne and
@@ -94,6 +128,7 @@ export class Simulation {
     });
     this.rear = this.makeWheel(startX - config.wheelBase / 2, startY + config.wheelOffsetY, filter);
     this.front = this.makeWheel(startX + config.wheelBase / 2, startY + config.wheelOffsetY, filter);
+    this.pinX = startX;
 
     const axle = (offsetX: number, wheel: Matter.Body): Matter.Constraint =>
       Constraint.create({
@@ -173,6 +208,8 @@ export class Simulation {
     }
 
     Engine.update(this.engine, ms);
+    this.holdSpeedCap();
+    this.updatePinRecovery(input, ms);
     this.updateHazards();
     // A blast that started this tick already set its own spin, so leave it
     // alone: the airborne cap exists to stop a held lean from flipping the
@@ -317,7 +354,7 @@ export class Simulation {
           { isStatic: true, angle, friction: 1, frictionStatic: 2, label: 'ground' },
         ),
       );
-      this.terrain.push(bodies[bodies.length - 1]!);
+      this.groundBodies.push(bodies[bodies.length - 1]!);
     }
     for (const placed of placeObstacles(this.map.terrain, this.map.obstacles)) {
       // `placed` gives the base of the obstacle sitting on the road, plus the
@@ -350,10 +387,93 @@ export class Simulation {
         isSensor: o.type === 'spikes' || o.type === 'bomb' || o.type === 'tide' || o.type === 'thorns',
       });
       bodies.push(body);
+      // A solid obstacle counts as ground. Landing on top of one used to leave
+      // the bike permanently stuck: the drive only engages when a wheel is on
+      // "the ground", and the ground probe ignored obstacles, so a bike resting
+      // on a reef could hop in place forever but never drive off it.
+      if (!body.isSensor) this.groundBodies.push(body);
       if (o.type === 'tide' || o.type === 'thorns') this.hazards.push({ body, obstacle: o, touching: false });
       if (o.type === 'spikes' || o.type === 'bomb') this.killers.push({ body, obstacle: o });
     }
     return bodies;
+  }
+
+  /**
+   * Being pinned is judged by distance made good, not by contact.
+   *
+   * A bike leaning on a rock has no speed, and a bike hopping in place at the
+   * foot of one has speed but still gets nowhere — the drive only engages on the
+   * ground, and every hop spends its whole flight in the air. Both cases are the
+   * same dead end for the rider: no run-up, so the only arc left is a hop on the
+   * spot, which a 90 px barrier shrugs off. So the rule watches the meter that
+   * matters, "did I get anywhere since the last check", and answers a stall with
+   * a shove back down the road. The check spans a whole window rather than a
+   * single frame: a hop on the spot drifts forward in the air and back again on
+   * landing, and that wobble is bigger than the distance that counts as progress,
+   * so a per-frame test keeps seeing movement in something that is going nowhere.
+   * Standing still still gets you nowhere: the pursuer keeps closing while the
+   * bike rolls back into place.
+   */
+  private updatePinRecovery(input: SimInput, ms: number): void {
+    this.shoveCooldownMs = Math.max(0, this.shoveCooldownMs - ms);
+    const reset = this.resetGuardMs > 0 || this.shoveCooldownMs > 0 || this.blastMs > 0 || this.holdMs > 0;
+    if (reset || !input.pedal) {
+      this.pinMs = 0;
+      this.pinX = this.chassis.position.x;
+      return;
+    }
+    this.pinMs += ms;
+    if (this.pinMs < this.config.pinHoldMs) return;
+    const gained = this.chassis.position.x - this.pinX;
+    this.pinMs = 0;
+    this.pinX = this.chassis.position.x;
+    if (gained > this.config.pinTravel) return;
+    this.shoveCooldownMs = this.config.pinCooldownMs;
+    this.rollBack(this.config.pinBackoff);
+  }
+
+  /**
+   * Set the bike back down on the road, `distance` behind where it is now.
+   *
+   * Used only for a blocked rider: a bike leaning on a rock has no run-up, and
+   * without one the only arc left is a hop on the spot, which a 90 px barrier
+   * shrugs off. Rolling back a bike length or two gives the jump somewhere to
+   * start from. Dead bodies use respawn(), which also clears the hazards.
+   */
+  private rollBack(distance: number): void {
+    const targetX = Math.max(this.map.spawn.x, this.chassis.position.x - distance);
+    const x = this.nearestRoadX(targetX);
+    const ground = this.groundAt(x);
+    if (ground === null) return;
+    const y = ground - this.config.wheelRadius - this.config.wheelOffsetY;
+    const angle = this.supportAngleAt(x);
+    const half = this.config.wheelBase / 2;
+    this.driveSpeed = 0;
+    this.bodyLean = 0;
+    this.tippedForMs = 0;
+    this.jumpCooldownMs = 0;
+    this.pinMs = 0;
+    this.pinX = x;
+
+    Body.setPosition(this.chassis, { x, y });
+    Body.setAngle(this.chassis, angle);
+    Body.setVelocity(this.chassis, { x: 0, y: 0 });
+    Body.setAngularVelocity(this.chassis, 0);
+    this.chassis.force.x = this.chassis.force.y = this.chassis.torque = 0;
+
+    for (const [wheel, offset] of [
+      [this.rear, -half],
+      [this.front, half],
+    ] as const) {
+      Body.setPosition(wheel, {
+        x: x + Math.cos(angle) * offset,
+        y: y + Math.sin(angle) * offset + this.config.wheelOffsetY,
+      });
+      Body.setAngle(wheel, 0);
+      Body.setVelocity(wheel, { x: 0, y: 0 });
+      Body.setAngularVelocity(wheel, 0);
+      wheel.force.x = wheel.force.y = wheel.torque = 0;
+    }
   }
 
   private updateHazards(): void {
@@ -438,14 +558,38 @@ export class Simulation {
     this.resetGuardMs = this.config.bombBlastMs + this.config.crashDelayMs;
   }
 
+  /**
+   * The two ways a bike can be supported, which are not interchangeable.
+   *
+   * A wheel on something is traction: the drive can push along the road. A frame
+   * resting on something is not — the wheels are in the air and pedalling only
+   * makes it wriggle. Treating the second as the first would let a rider crawl up
+   * and over a solid obstacle by holding the throttle, which turns every wall into
+   * a ramp; the way out of a beached bike is the recovery in updatePinRecovery,
+   * which sets it back down with a run-up.
+   */
   private wheelGrounded(wheel: Matter.Body): boolean {
     const slope=this.supportAngleAt(wheel.position.x);
     const down={x:-Math.sin(slope),y:Math.cos(slope)};
     if(wheel.velocity.x*down.x+wheel.velocity.y*down.y < -1.5) return false;
     const reach=this.config.wheelRadius+5;
-    return Query.ray(this.terrain,wheel.position,{x:wheel.position.x+down.x*reach,y:wheel.position.y+down.y*reach},2).length>0;
+    return Query.ray(this.groundBodies,wheel.position,{x:wheel.position.x+down.x*reach,y:wheel.position.y+down.y*reach},2).length>0;
   }
-  private isGrounded(): boolean {return this.wheelGrounded(this.rear)||this.wheelGrounded(this.front);}
+  /**
+   * The frame itself is resting on something, which is how a bike straddling a
+   * rock ends up: the body sits on the crest with both wheels hanging over the
+   * sides. Nothing here drives, but it does mean the bike is not falling, and a
+   * rider in that state has to be got out rather than left balanced forever.
+   */
+  private bodyGrounded(): boolean {
+    const slope=this.supportAngle();
+    const down={x:-Math.sin(slope),y:Math.cos(slope)};
+    if(this.chassis.velocity.x*down.x+this.chassis.velocity.y*down.y < -1.5) return false;
+    const reach=this.config.chassisHeight/2+10;
+    return Query.ray(this.groundBodies,this.chassis.position,{x:this.chassis.position.x+down.x*reach,y:this.chassis.position.y+down.y*reach},2).length>0;
+  }
+  private hasTraction(): boolean {return this.wheelGrounded(this.rear)||this.wheelGrounded(this.front);}
+  private isGrounded(): boolean {return this.hasTraction()||this.bodyGrounded();}
   private supportAngleAt(x:number):number {
     const seg=this.map.terrain.find(s=>x>=Math.min(s.from.x,s.to.x)&&x<=Math.max(s.from.x,s.to.x));
     return seg?Math.atan2(seg.to.y-seg.from.y,seg.to.x-seg.from.x):0;
@@ -463,8 +607,42 @@ export class Simulation {
       sum + w.mass * ((w.position.x-this.chassis.position.x)**2 + (w.position.y-this.chassis.position.y)**2), 0);
   }
 
+  /**
+   * A hard ceiling on how fast the rig may travel *along the road*.
+   *
+   * `maxSpeed` and `downhillMaxSpeed` are what the drive aims for, but they only
+   * steer `driveSpeed`: gravity is applied to the bodies by the engine every step
+   * regardless, so a long descent collects speed nobody asked for. On the woods a
+   * bike reached ~1170px/s against a promised 860 and arrived at the next landing
+   * faster than any posture could absorb — the crash was baked in several seconds
+   * earlier, which is exactly how "I cannot get through this" feels.
+   *
+   * Only the tangential part is trimmed. The speed of a hop is vertical, and
+   * scaling that would shorten jumps that the courses were checked against.
+   */
+  private holdSpeedCap(): void {
+    const slope = this.supportAngle();
+    const tangent = { x: Math.cos(slope), y: Math.sin(slope) };
+    const v = this.assemblyVelocity();
+    const along = v.x * tangent.x + v.y * tangent.y;
+    const cap = this.config.downhillMaxSpeed / 60;
+    const floor = -this.config.rollbackMaxSpeed / 60;
+    const over = clamp(along, floor, cap) - along;
+    if (Math.abs(over) < 1e-6) return;
+    const shared = over / 3;
+    for (const body of [this.chassis, this.rear, this.front]) {
+      Body.setVelocity(body, {
+        x: body.velocity.x + shared * tangent.x,
+        y: body.velocity.y + shared * tangent.y,
+      });
+    }
+    this.driveSpeed = clamp(this.driveSpeed, -this.config.rollbackMaxSpeed, this.config.downhillMaxSpeed);
+  }
+
   private applyDrive(pedal: boolean, dt: number): void {
-    const grounded = this.isGrounded();
+    // Only a wheel on the ground can push. A frame resting on a rock has nothing
+    // to drive with; the recovery below is what gets that bike out.
+    const grounded = this.hasTraction();
     const slope=this.supportAngle();
     // Gravity along the road. Positive slope is a descent, so this pulls the
     // bike forward downhill and holds it back uphill.
@@ -633,11 +811,20 @@ export class Simulation {
    * from where it died, on the nearest piece of road. Checkpoints meant a death
    * could silently skip a long stretch of the course, and a fixed rollback keeps
    * every death costing roughly the same amount of progress.
+   *
+   * The rollback alone is not enough, though. `nearestRoadX` only asks "is there
+   * road at this x", so a death just past a cliff put the bike on the last 3px
+   * of road before the gap, from a standstill, with the drop right in front of
+   * it: the rider spawned, could not build any speed, fell in, died again, and
+   * lost the run to a loop they never got to play. The same thing happened when
+   * the rollback landed right in front of a wide hazard bed. So the target is a
+   * *launch pad* — road behind to accelerate on and road ahead to see — and the
+   * search walks back until it finds one.
    */
   private respawn(): void {
     const diedAt = this.deathX;
     const targetX = Math.max(this.map.spawn.x, diedAt - this.config.respawnBackoff);
-    const x = this.nearestRoadX(targetX);
+    const x = this.launchPadX(targetX);
     const ground = this.groundAt(x) ?? this.map.spawn.y;
     const y = ground - this.config.wheelRadius - this.config.wheelOffsetY;
     const half = this.config.wheelBase / 2;
@@ -673,6 +860,80 @@ export class Simulation {
       return s.from.y + t * (s.to.y - s.from.y);
     }
     return null;
+  }
+
+  /**
+   * Find a spot behind the rollback target where the bike can start riding
+   * again: continuous road under the wheels, room behind to build speed, and
+   * nothing parked immediately in front.
+   *
+   * Walks back in small steps and takes the first spot that qualifies, so the
+   * extra distance is the minimum the terrain demands. Falls back to the old
+   * behaviour if no such spot exists (a course that is wall to wall hazards), so
+   * a respawn never fails.
+   */
+  private launchPadX(targetX: number): number {
+    for (let x = targetX; x >= this.map.spawn.x; x -= 20) {
+      if (this.groundAt(x) === null) continue;
+      if (!this.hasRoadSpan(x - RESPAWN_RUNUP, x + RESPAWN_AHEAD)) continue;
+      if (this.obstacleIn(x - RESPAWN_OBSTACLE_CLEAR, x + RESPAWN_SHOT)) continue;
+      if (!this.canReachGapSpeed(x)) continue;
+      return x;
+    }
+    return this.nearestRoadX(targetX);
+  }
+
+  /**
+   * A wide gap needs speed, and speed needs room. Standing on the respawn point,
+   * can the rider still clear the cliff ahead?
+   *
+   * `RESPAWN_AHEAD` of clear road is enough for a small gap, but a course with a
+   * 300px cliff would still hand the rider a lip they cannot clear from a
+   * standstill, which is the same death loop in a different disguise: the
+   * respawn has to leave enough road to build the jump, not just to stand on.
+   */
+  private canReachGapSpeed(x: number): boolean {
+    const gap = this.gaps().find((g) => g.start >= x && g.start < x + RESPAWN_SIGHT);
+    if (!gap) return true;
+    // The hop has to be committed a bike length before the lip, so the run-up
+    // that counts is the road up to that launch point, not up to the cliff.
+    const room = gap.start - x - RESPAWN_JUMP_LEAD;
+    if (room <= 0) return false;
+    // Speed from rest over that room (v^2 = 2as) has to fly the gap, the lead
+    // the rider gives up before the lip, and a fair margin past the far edge.
+    const reach = Math.sqrt(2 * STANDSTILL_ACCEL * room) * HOP_REACH;
+    const span = gap.end - gap.start + RESPAWN_JUMP_LEAD + HOP_LANDING_MARGIN;
+    return reach >= span;
+  }
+
+  /** Every stretch of missing road, in course order. */
+  private gaps(): Array<{ start: number; end: number }> {
+    const segs = this.map.terrain
+      .map((s) => ({ lo: Math.min(s.from.x, s.to.x), hi: Math.max(s.from.x, s.to.x) }))
+      .sort((a, b) => a.lo - b.lo);
+    const gaps: Array<{ start: number; end: number }> = [];
+    let cursor = segs.length > 0 ? segs[0].lo : 0;
+    for (const seg of segs) {
+      if (seg.lo > cursor) gaps.push({ start: cursor, end: seg.lo });
+      cursor = Math.max(cursor, seg.hi);
+    }
+    return gaps;
+  }
+
+  /** True when every sample between `from` and `to` lands on solid road. */
+  private hasRoadSpan(from: number, to: number): boolean {
+    for (let x = from; x <= to; x += 10) {
+      if (this.groundAt(x) === null) return false;
+    }
+    return true;
+  }
+
+  /** True when any obstacle footprint comes within `from`..`to`. */
+  private obstacleIn(from: number, to: number): boolean {
+    return this.map.obstacles.some(
+      (o) =>
+        o.x - RESPAWN_OBSTACLE_CLEAR < to && o.x + o.width + RESPAWN_OBSTACLE_CLEAR > from,
+    );
   }
 
   /**

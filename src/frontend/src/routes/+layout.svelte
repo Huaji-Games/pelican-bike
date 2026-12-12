@@ -13,6 +13,7 @@
   import barlowCondensed900Url from '@fontsource/barlow-condensed/files/barlow-condensed-latin-900-normal.woff2?url';
   import smileyCommonUrl from '@chinese-fonts/dyh/dist/SmileySans-Oblique/4055c8b28ab5185d0c2bf4a133043526.woff2?url';
   import { initGame } from '#lib/state/game.ts';
+  import AudioDirector from '#lib/components/AudioDirector.svelte';
   import '../styles/global.scss';
 
   let { children } = $props();
@@ -53,3 +54,4 @@
 </svelte:head>
 
 {@render children()}
+<AudioDirector />

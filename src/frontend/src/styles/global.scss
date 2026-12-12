@@ -234,7 +234,14 @@ a {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  padding: 16px;
+  /* Keep the corner buttons out from under a notch or the home indicator. The
+     insets are device-relative, so they only make sense while the shell is not
+     rotated; see `.game-shell.rotated .hud` below. */
+  padding:
+    calc(16px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(16px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -730,26 +737,46 @@ a {
    stripped back to the numbers worth reading at arm's length. Everything here
    is keyed off the class the game page sets, not a width query, because the
    logical width of a rotated phone is the long edge. */
+/* A rotated shell turns the logical frame 90 degrees, so the device's left/right
+   safe areas would land on the logical top/bottom. Drop the insets there; the
+   shell is already inset by the long edge and the corners stay reachable. */
+.game-shell.rotated .hud {
+  padding: 16px;
+}
+
 .touch-ui {
   .hud {
-    padding: 12px 14px;
+    padding:
+      calc(12px + env(safe-area-inset-top, 0px))
+      calc(14px + env(safe-area-inset-right, 0px))
+      calc(12px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
     gap: 8px;
   }
 
   .hud-top {
-    /* Rider card left, exit right, course strip in the gap between them. The
-       strip used to take its own full-width row underneath, where it covered
-       the middle of the course - the one place the player is actually looking.
-       Sitting between the two corner controls keeps it out of the way. */
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: 'rider track actions';
+    /* Rider card left, exit right, course strip centred on the *screen* rather
+       than on the gap between the two. The card and the button are different
+       widths, so a three-column grid put the strip visibly right of centre. */
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'rider actions';
     gap: 8px;
     align-items: center;
   }
 
+  .rider-card {
+    grid-area: rider;
+    justify-self: start;
+    min-width: 0;
+  }
+
   .track-strip {
-    justify-self: stretch;
-    width: 100%;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(52%, 460px);
     min-width: 0;
     padding: 6px 12px;
   }
@@ -952,7 +979,15 @@ a {
     transparent 42%, rgba(220, 15, 35, 0.2) 65%, rgba(200, 0, 25, 0.95) 100%);
   animation: danger-breathe var(--danger-period) ease-in-out infinite;
 }
-.hud-top, .hud-bottom { position: relative; z-index: 1; }
+/* Stacking order inside the HUD.
+   The bottom row contains the phone's full-bleed touch surface, which is
+   `position: fixed; inset: 0; pointer-events: auto` (see Controls.svelte). Two
+   rows at the same z-index meant the bottom row - later in the DOM - painted
+   above the top row, so the exit button was drawn but every tap on it landed on
+   the invisible gesture surface instead: on a phone the match could not be
+   left at all. The top row therefore has to win outright. */
+.hud-top { position: relative; z-index: 3; }
+.hud-bottom { position: relative; z-index: 1; }
 @keyframes danger-breathe {
   0%, 100% { opacity: var(--danger-min); }
   50% { opacity: var(--danger-max); }
@@ -961,4 +996,6 @@ a {
   .danger-vignette { animation: none; opacity: var(--danger-max); }
 }
 
-.countdown-overlay { z-index: 2; }
+/* Above the HUD rows (top row is 3) so the countdown number is never clipped by
+   a corner button, but below the first-run hint. */
+.countdown-overlay { z-index: 4; }

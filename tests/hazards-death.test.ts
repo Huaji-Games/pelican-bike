@@ -111,3 +111,67 @@ test('dying does not end the match; only the pursuer does', t => {
   assert.ok(s.getCrashCount() >= 1);
   assert.equal(s.getOutcome(), null, 'a death must not finish the run');
 });
+
+/**
+ * The death loop that ate whole runs on the woods courses.
+ *
+ * A rider who died just past a cliff was rolled back 600px — which landed them
+ * on the last few pixels of road before the gap, from a standstill. They fell
+ * in, died, rolled back onto the lip again, and repeated it until the pursuer
+ * caught them. A respawn has to be a place you can ride away from.
+ */
+test('a respawn next to a cliff leaves room to ride again', t => {
+  const GAP = 5000, GAP_END = 5300;
+  const map = {
+    id:'cliff', name:'cliff', biome:'beach', spawn:{x:100,y:G-38}, finishX:12000,
+    terrain:[
+      { from:{x:0,y:G}, to:{x:GAP,y:G} },
+      { from:{x:GAP_END,y:G}, to:{x:12000,y:G} },
+    ],
+    obstacles:[{ type:'spikes', x:GAP+600, y:G-22, width:400, height:22 }],
+    checkpoints:[100],
+  } as any;
+  const s:any = new Simulation(map, {...PHYSICS, chaseSpeed:0, chaseMaxSpeed:0, killY:1000});
+  t.after(() => s.dispose());
+
+  // Bicycle rule: commit to the hop about a bike length before the lip, once.
+  let jumped = false;
+  const hop = () => {
+    const b = s.snapshot('m',0,'playing').bike;
+    const want = !jumped && b.canJump && s.front.position.x > GAP - 70;
+    if (want) jumped = true;
+    return want;
+  };
+
+  // Hop the cliff and die on the spikes waiting 600px past it.
+  let guard = 0;
+  while (s.getCrashCount() === 0 && guard++ < 3000) s.step({...idle, pedal:true, jump:hop()}, 1/60);
+  assert.equal(s.getCrashCount(), 1, 'the ride should reach the spikes after hopping the cliff');
+
+  // Let the death beat run out.
+  for (let i=0;i<120;i++) s.step(idle,1/60);
+  const x = s.chassis.position.x;
+  assert.equal(s.snapshot('m',0,'playing').bike.deathHoldMs, 0, 'the respawn must have happened');
+
+  // Where it lands has to be a launch pad, not a lip: a 300px cliff needs a real
+  // run-up, not the three pixels the rollback used to leave behind.
+  assert.ok(x + 90 < GAP, `respawn at ${x.toFixed(0)} must leave road before the cliff at ${GAP}`);
+  assert.ok(GAP - x >= 380, `only ${(GAP-x).toFixed(0)}px of run-up for a ${GAP_END-GAP}px cliff`);
+
+  // And the proof is that it can get back across without dying again.
+  jumped = false;
+  guard = 0;
+  while (s.chassis.position.x < GAP_END + 40 && guard++ < 900) {
+    s.step({...idle, pedal:true, jump:hop()}, 1/60);
+  }
+  assert.ok(s.chassis.position.x > GAP_END, 'the respawn must be able to cross the cliff again');
+  assert.equal(s.getCrashCount(), 1, 'crossing back must not cost another life');
+});
+
+test('a respawn is not dropped on top of a hazard bed', t => {
+  const s:any = rideIn(t, [spikes]);
+  for (let i=0;i<300 && s.getCrashCount()===0;i++) s.step({...idle,pedal:true},1/60);
+  for (let i=0;i<120;i++) s.step(idle,1/60);
+  const x = s.chassis.position.x;
+  assert.ok(x + 40 < OX, `respawn at ${x.toFixed(0)} must clear the spikes at ${OX}`);
+});

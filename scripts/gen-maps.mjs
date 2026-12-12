@@ -9,6 +9,9 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The same reachability rules the polish pass and the tests use, so a regenerated
+// course cannot come out with a wall the rider cannot hop.
+import { isClearable } from './map-fairness.mjs';
 
 const MAPS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../src/backend/maps');
 
@@ -178,9 +181,11 @@ function buildObstacles(course, terrain, gaps, checkpoints, rng) {
     for (let i = 0; i < count; i++) {
       const spec = specs[type]();
       // Only `x` matters now: the height and tilt come from the road under the
-      // footprint, so obstacles sit correctly on a climb or a descent. The only
-      // placement rules left are "not hanging over a cliff" and "not on top of a
-      // respawn or another obstacle".
+      // footprint, so obstacles sit correctly on a climb or a descent. Placement
+      // has to clear four rules: solid ground under the whole footprint, room
+      // either side of a cliff, room from respawns and other obstacles, and —
+      // the one that used to be missed — the barrier must be within reach of a
+      // hop from the best spot on its run-up.
       let x = null;
       for (let tries = 0; tries < 600 && x === null; tries++) {
         const candidate = 1800 + rng() * (LENGTH - 3200);
@@ -189,6 +194,7 @@ function buildObstacles(course, terrain, gaps, checkpoints, rng) {
         if (gaps.some((g) => candidate + spec.width + 60 > g.start && candidate - 60 < g.start + g.width)) continue;
         if (checkpoints.some((cp) => candidate < cp + 300 && candidate + spec.width > cp - 300)) continue;
         if (obstacles.some((o) => candidate < o.x + o.width + 200 && candidate + spec.width + 200 > o.x)) continue;
+        if (!isClearable({ terrain }, { ...spec, x: candidate }, candidate + spec.width / 2)) continue;
         x = candidate;
       }
       if (x === null) continue;

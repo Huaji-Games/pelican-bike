@@ -42,6 +42,19 @@
 
   let busy = $state(false);
 
+  /**
+   * Confetti for a win. The layout is derived from the index rather than
+   * `Math.random()` so the server and the browser draw the same thing, and so
+   * a rematch shows the same burst instead of a jump cut.
+   */
+  const CONFETTI = Array.from({ length: 24 }, (_, index) => ({
+    x: 6 + ((index * 37) % 88),
+    drift: ((index * 29) % 80) - 40,
+    rot: ((index * 53) % 420) - 210,
+    delay: (index % 8) * 80,
+    color: ['var(--c-beak)', 'var(--c-sky)', 'var(--c-role-body)', 'var(--c-danger)'][index % 4],
+  }));
+
   async function run(action: () => void | Promise<void>): Promise<void> {
     if (busy) return;
     busy = true;
@@ -54,6 +67,20 @@
 </script>
 
 <div class="result-overlay" role="dialog" aria-modal="true" aria-label="本局结算">
+  {#if finish.result === 'win'}
+    <div class="confetti" aria-hidden="true">
+      {#each CONFETTI as piece, index (index)}
+        <i
+          style:--x="{piece.x}%"
+          style:--drift="{piece.drift}px"
+          style:--rot="{piece.rot}deg"
+          style:--delay="{piece.delay}ms"
+          style:--c={piece.color}
+        ></i>
+      {/each}
+    </div>
+  {/if}
+
   <div class="result-card">
     <span class="stamp {finish.result}">{stamp}</span>
 
@@ -127,6 +154,26 @@
       radial-gradient(120% 90% at 50% 0%, rgba(6, 16, 32, 0) 30%, rgba(6, 16, 32, 0.42) 100%),
       rgba(4, 12, 24, 0.28);
     animation: veil-in 200ms ease-out both;
+  }
+
+  /* Paper scraps for a win. Behind the card so the numbers stay readable. */
+  .confetti {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+
+    i {
+      position: absolute;
+      top: -16px;
+      left: var(--x);
+      width: 9px;
+      height: 14px;
+      border-radius: 2px;
+      background: var(--c);
+      opacity: 0;
+      animation: confetti-fall 1900ms cubic-bezier(0.3, 0.2, 0.7, 1) var(--delay) both;
+    }
   }
 
   .result-card {
@@ -340,11 +387,31 @@
     }
   }
 
+  @keyframes confetti-fall {
+    from {
+      transform: translate3d(0, 0, 0) rotate(0deg);
+      opacity: 0;
+    }
+
+    12% {
+      opacity: 1;
+    }
+
+    to {
+      transform: translate3d(var(--drift), 92vh, 0) rotate(var(--rot));
+      opacity: 0;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .result-overlay,
     .result-card,
     .stamp {
       animation: none;
+    }
+
+    .confetti {
+      display: none;
     }
   }
 </style>
