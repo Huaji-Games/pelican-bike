@@ -50,6 +50,10 @@ type Copy struct {
 	Bump           string
 	Golden         string
 	Draft          string
+	BotSkyfall     string
+	BotWipeout     string
+	BotRocket      string
+	BotSplash      string
 	FooterReady    string
 	FooterRunning  string
 	FooterBlessing string
@@ -95,6 +99,10 @@ var copyEN = Copy{
 	Bump:           "BUMP",
 	Golden:         "GOLDEN",
 	Draft:          "DRAFT",
+	BotSkyfall:     "PELICAN INCOMING!",
+	BotWipeout:     "ATE THE FLOOR",
+	BotRocket:      "ZOOM",
+	BotSplash:      "SPLASH, AGAIN",
 	FooterReady:    "SPACE start / M mode / L lang / C colour / Q quit",
 	FooterRunning:  "SPACE jump / D boost / S/↓ dive / A/← brake / L lang / Q quit",
 	FooterBlessing: "1 / 2 / 3 choose",
@@ -140,6 +148,10 @@ var copyZH = Copy{
 	Bump:           "碰撞",
 	Golden:         "金鱼",
 	Draft:          "跟车",
+	BotSkyfall:     "天降鹈鹕！",
+	BotWipeout:     "翻车了！",
+	BotRocket:      "嗖——",
+	BotSplash:      "又一只落水",
 	FooterReady:    "空格 开始 / M 模式 / L 语言 / C 颜色 / Q 退出",
 	FooterRunning:  "空格 跳跃 / D 加速 / S/↓ 俯冲 / A/← 减速 / L 语言 / Q 退出",
 	FooterBlessing: "1 / 2 / 3 选择",

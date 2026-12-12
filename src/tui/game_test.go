@@ -237,3 +237,113 @@ func TestStripTelnetAndCursorKeys(t *testing.T) {
 		t.Fatalf("cursor mapping = %q", got)
 	}
 }
+
+func TestBotsRideAlongAndStayInsideTheFrame(t *testing.T) {
+	game := NewGame(77, GameOptions{})
+	game.Press(ActionJump)
+	sawBots := false
+	modes := map[BotMode]bool{}
+	for i := 0; i < 30*25; i++ {
+		switch game.State().Phase {
+		case PhaseBlessing:
+			game.Press(ActionChoose1)
+		case PhaseOver:
+			game.Press(ActionRestart)
+		}
+		game.Tick(1.0 / 30.0)
+
+		game.mu.Lock()
+		if len(game.bots) > 0 {
+			sawBots = true
+		}
+		for _, bot := range game.bots {
+			modes[bot.Mode] = true
+			if math.IsNaN(bot.Scroll) || math.IsNaN(bot.Y) ||
+				math.IsInf(bot.Scroll, 0) || math.IsInf(bot.Y, 0) {
+				game.mu.Unlock()
+				t.Fatalf("bot %s left the world: %+v", bot.ID, bot)
+			}
+		}
+		game.mu.Unlock()
+
+		if i%20 == 0 {
+			for _, row := range game.Render() {
+				if width := DisplayWidth(row); width != Cols {
+					t.Fatalf("bot frame row width %d != %d: %q", width, Cols, row)
+				}
+			}
+		}
+	}
+	if !sawBots {
+		t.Fatal("the ride should have company")
+	}
+	if !modes[BotSkyfall] && !modes[BotWipeout] && !modes[BotRocket] {
+		t.Fatal("the bots never did anything funny")
+	}
+}
+
+func TestBotSkyfallLandsAndKeepsRiding(t *testing.T) {
+	game := NewGame(99, GameOptions{})
+	game.Press(ActionJump)
+
+	game.mu.Lock()
+	game.bots = nil
+	game.spawnBotLocked(BotSkyfall)
+	id := game.bots[0].ID
+	startY := game.bots[0].Y
+	game.mu.Unlock()
+	if startY >= float64(ViewTop) {
+		t.Fatalf("a skyfall bot should start above the view: y=%f", startY)
+	}
+
+	landed := false
+	for i := 0; i < 30*10 && !landed; i++ {
+		game.Tick(1.0 / 30.0)
+		game.mu.Lock()
+		for _, bot := range game.bots {
+			if bot.ID == id && bot.Mode == BotRiding && !bot.Airborne {
+				landed = true
+			}
+		}
+		game.mu.Unlock()
+	}
+	if !landed {
+		t.Fatal("the skyfall bot must eventually hit the ground")
+	}
+}
+
+func TestBotWipeoutAndRocketRecover(t *testing.T) {
+	game := NewGame(123, GameOptions{})
+	game.Press(ActionJump)
+
+	game.mu.Lock()
+	game.bots = nil
+	game.spawnBotLocked(BotRiding)
+	id := game.bots[0].ID
+	game.startBotWipeoutLocked(&game.bots[0])
+	game.mu.Unlock()
+
+	for i := 0; i < 30*5; i++ {
+		game.Tick(1.0 / 30.0)
+	}
+	game.mu.Lock()
+	if len(game.bots) == 0 || game.bots[0].ID != id || game.bots[0].Mode == BotWipeout {
+		game.mu.Unlock()
+		t.Fatal("a wiped-out bot must get back on the bike")
+	}
+	game.startBotRocketLocked(&game.bots[0])
+	game.mu.Unlock()
+
+	for i := 0; i < 30*5; i++ {
+		game.Tick(1.0 / 30.0)
+	}
+	game.mu.Lock()
+	mode := BotRiding
+	if len(game.bots) > 0 {
+		mode = game.bots[0].Mode
+	}
+	game.mu.Unlock()
+	if mode == BotRocket {
+		t.Fatal("a rocket bot must run out of rocket")
+	}
+}

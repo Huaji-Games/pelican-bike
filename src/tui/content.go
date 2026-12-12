@@ -1,5 +1,7 @@
 package main
 
+import "math"
+
 // Static content for the terminal ride: biome palettes, ASCII props, hazard
 // silhouettes and the relic pool. Keeping it separate means game.go stays
 // about simulation and layout only.
@@ -171,6 +173,20 @@ var pelicanWipeout = []string{
 	"x=|====|=x",
 	"  x    x  ",
 }
+var pelicanSkyfall = []string{
+	"  .--.    ",
+	" (o>~~)   ",
+	"/|____|\\  ",
+	"  /||\\    ",
+	"  ^  ^    ",
+}
+var pelicanRocket = []string{
+	"  .--.    ",
+	" (o>~~)   ",
+	"/(____)\\  ",
+	" +=|==|+  ",
+	"  O    O  ",
+}
 
 const (
 	HeroW = 10
@@ -305,4 +321,34 @@ var UI = uiStyles{
 	Boost:      "1;38;5;74",
 	Ghost:      "38;5;244",
 	GhostFade:  "38;5;238",
+}
+
+// Bot callsigns are deliberately goofy and stay ASCII so the `[TAG]` bubble
+// always occupies the expected number of terminal cells.
+var botCallsigns = []string{
+	"PELI", "WING", "BEAK", "FLAP", "EGG",
+	"FISH", "GULL", "MOP", "B0B", "NPC",
+}
+
+var botStyles = []string{
+	"1;38;5;74",
+	"1;38;5;71",
+	"1;38;5;180",
+	"1;38;5;176",
+	"1;38;5;143",
+	"1;38;5;110",
+}
+
+func botTauntLine(lang Lang, roll float64) string {
+	en := []string{"SEE YA!", "COMING THROUGH!", "I KNOW THIS ROAD.", "WATCH THIS!", "CAN'T CATCH ME!"}
+	zh := []string{"先走一步！", "让一让！", "这路我熟。", "看我的！", "追不上吧？"}
+	lines := en
+	if lang == LangZH {
+		lines = zh
+	}
+	index := int(math.Floor(roll * float64(len(lines))))
+	if index < 0 || index >= len(lines) {
+		index = 0
+	}
+	return lines[index]
 }

@@ -114,7 +114,8 @@ type ToastState struct {
 }
 
 type GameOptions struct {
-	// Calm disables hazards and the tide; used by the attract loop and tests.
+	// Calm disables hazards, the tide and the local bot flock; used by the
+	// attract loop and tests.
 	Calm bool
 	// Lang is the UI language; Chinese by default because the cabinet lives in
 	// a zh terminal.
@@ -171,6 +172,7 @@ type GameState struct {
 	Braking  bool
 	Drafting bool
 	Peers    int
+	Bots     int
 	Y        float64
 	Hazards  int
 	Fishes   int
@@ -236,6 +238,12 @@ type Game struct {
 	drafting     float64
 	draftFx      float64
 	draftOn      bool
+
+	bots          []Bot
+	botRng        func() float64
+	botSpawnTimer float64
+	botToastTimer float64
+	botSerial     int
 
 	maxJumps  int
 	jumpPower float64
@@ -330,6 +338,12 @@ func (g *Game) resetRunDefaults() {
 	g.undertow = 0
 	g.boostCost = 26
 	g.regen = 5.5
+
+	g.bots = nil
+	g.botRng = mulberry32(g.seed ^ 0x00b07b07)
+	g.botSpawnTimer = 0
+	g.botToastTimer = 0
+	g.botSerial = 0
 }
 
 // ColourEnabled reports whether the client asked for ANSI colour.
@@ -503,6 +517,7 @@ func (g *Game) State() GameState {
 		Braking:  g.brakeTimer > 0,
 		Drafting: g.drafting > 0,
 		Peers:    len(g.peers),
+		Bots:     len(g.bots),
 		Y:        g.y,
 		Hazards:  len(g.hazards),
 		Fishes:   len(g.fishes),
@@ -601,6 +616,13 @@ func (g *Game) startLocked() {
 	g.undertow = 0
 	g.boostCost = 26
 	g.regen = 5.5
+
+	g.bots = nil
+	g.botRng = mulberry32(g.seed ^ 0x00b07b07 ^ uint32(g.runCount)*0x27d4eb2d)
+	g.botSpawnTimer = 0
+	g.botToastTimer = 0
+	g.botSerial = 0
+	g.seedBotsLocked()
 }
 
 func (g *Game) attractLocked(step float64) {
@@ -670,6 +692,7 @@ func (g *Game) updateRunningLocked(step float64) {
 
 	g.spawnAheadLocked()
 	g.moveHazardsLocked(step)
+	g.updateBotsLocked(step)
 	g.collectFishLocked()
 	g.checkHazardsLocked()
 	if g.phase != PhaseRunning {
@@ -1172,25 +1195,22 @@ func (g *Game) bumpLocked(kind HazardKind, x, y float64) {
 // peerDraftLocked reports how much slipstream a rider just ahead is giving us.
 func (g *Game) peerDraftLocked() float64 {
 	best := 0.0
-	for _, peer := range g.peers {
-		if peer.Phase != PhaseRunning {
-			continue
+	g.forEachRivalLocked(func(id, _ string, scroll, y float64, airborne bool) {
+		if _, cooling := g.peerCooldown[id]; cooling {
+			return
 		}
-		if _, cooling := g.peerCooldown[peer.ID]; cooling {
-			continue
-		}
-		ahead := peer.Scroll - g.scroll
+		ahead := scroll - g.scroll
 		if ahead < 9 || ahead > 40 {
-			continue
+			return
 		}
-		if peer.Airborne != g.airborne {
-			continue
+		if airborne != g.airborne {
+			return
 		}
-		if math.Abs(peer.Y-g.y) > 3.2 {
-			continue
+		if math.Abs(y-g.y) > 3.2 {
+			return
 		}
 		best = math.Max(best, 1-(ahead-9)/31)
-	}
+	})
 	wasDrafting := g.draftOn
 	g.draftOn = best > 0
 	if g.draftOn && !wasDrafting {
@@ -1205,25 +1225,26 @@ func (g *Game) checkPeerCollisionsLocked() {
 	if g.invuln > 0 || g.stumble > 0 {
 		return
 	}
-	for _, peer := range g.peers {
-		if peer.Phase != PhaseRunning {
-			continue
+	hit := false
+	g.forEachRivalLocked(func(id, label string, scroll, y float64, airborne bool) {
+		if hit {
+			return
 		}
-		if _, cooling := g.peerCooldown[peer.ID]; cooling {
-			continue
+		if _, cooling := g.peerCooldown[id]; cooling {
+			return
 		}
-		if math.Abs(peer.Scroll-g.scroll) >= 7 {
-			continue
+		if math.Abs(scroll-g.scroll) >= 7 {
+			return
 		}
-		if peer.Airborne != g.airborne {
-			continue
+		if airborne != g.airborne {
+			return
 		}
-		if math.Abs(peer.Y-g.y) > 2.8 {
-			continue
+		if math.Abs(y-g.y) > 2.8 {
+			return
 		}
-		g.peerBumpLocked(peer)
-		return
-	}
+		g.peerBumpLocked(PeerSnapshot{ID: id, Label: label})
+		hit = true
+	})
 }
 
 func (g *Game) peerBumpLocked(peer PeerSnapshot) {
@@ -1465,6 +1486,7 @@ func (g *Game) buildCanvasLocked() *Canvas {
 	g.drawGroundLocked(canvas, biome)
 	g.drawFinishLocked(canvas)
 	g.drawPeersLocked(canvas)
+	g.drawBotsLocked(canvas)
 	g.drawTideLocked(canvas)
 	g.drawFishLocked(canvas, biome)
 	g.drawHazardsLocked(canvas)
@@ -1895,8 +1917,8 @@ func (g *Game) drawHudLocked(canvas *Canvas, biome Biome) {
 		comboStyle = UI.Gold
 	}
 	field("", "x"+strconv.Itoa(max(0, g.combo)), comboStyle)
-	if len(g.peers) > 0 {
-		field(copy.HudRiders, strconv.Itoa(len(g.peers)+1), UI.Text)
+	if riders := len(g.peers) + len(g.bots) + 1; riders > 1 {
+		field(copy.HudRiders, strconv.Itoa(riders), UI.Text)
 	}
 
 	biomeLabel := biomeName(biome, g.lang)

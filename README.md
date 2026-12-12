@@ -25,7 +25,7 @@ pnpm start        # 默认 http://localhost:3001，前后端同源
 ```
 
 - 单人调试联机时，可用 `pnpm bots -- --me feet` 拉起补位 Bot 自动凑齐三人。
-- 终端跑酷模式是独立的 Go 单二进制进程：开发时运行 `pnpm dev:tui`，生产构建用 `pnpm build:tui`，然后直接运行 `./src/tui/dist/pelicant-tui`。本地连接 `telnet 127.0.0.1 2333`。
+- 终端跑酷模式是独立的 Go 单二进制进程：开发时运行 `pnpm dev:tui`，生产构建用 `pnpm build:tui`，然后直接运行 `./src/tui/dist/pelicant-tui`。本地连接 `telnet 127.0.0.1 2333`。没有其他玩家时，赛道里也会随机刷出会翻车、会超车、会从天而降的 bot 鹈鹕。
 
 ## 部署
 
