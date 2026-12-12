@@ -111,6 +111,10 @@ jobs:
           TARGET="${TARGET_USER}@${TARGET_HOST}"
           # Make sure the deploy directory exists before rsync writes into it.
           ssh -p "${SSH_PORT}" "${TARGET}" "mkdir -p '${DEPLOY_PATH}'"
+          # Only ship what the server runs: built output, runtime config and
+          # the workspace manifests pnpm needs. Sources, tests, docs and dev
+          # tooling stay in git. rsync never deletes excluded paths on the
+          # receiver, so already-present files need a one-time manual clean.
           rsync -az --delete \
             --exclude='.git/' \
             --exclude='.github/' \
@@ -120,6 +124,15 @@ jobs:
             --exclude='.env.*' \
             --exclude='*.log' \
             --exclude='logs/' \
+            --exclude='product/' \
+            --exclude='scripts/' \
+            --exclude='tests/' \
+            --exclude='README.md' \
+            --exclude='src/README.md' \
+            --exclude='src/backend/maps/' \
+            --exclude='src/*/src/' \
+            --exclude='src/frontend/static/' \
+            --exclude='src/tui/*.go' \
             -e "ssh -p ${SSH_PORT}" \
             ./ "${TARGET}:${DEPLOY_PATH}/"
 
@@ -201,6 +214,8 @@ jobs:
           TUI_SOURCE="src/tui/dist/pelicant-tui-linux-${TUI_ARCH}"
           test -x "${TUI_SOURCE}"
           install -m 755 "${TUI_SOURCE}" src/tui/dist/pelicant-tui
+          # The other architecture's binary is deployment scaffolding only.
+          rm -f src/tui/dist/pelicant-tui-linux-amd64 src/tui/dist/pelicant-tui-linux-arm64
           if ! TUI_CHECK="$(src/tui/dist/pelicant-tui --check 2>&1)"; then
             echo "TUI binary failed to start on $(uname -sm): ${TUI_CHECK}" >&2
             exit 1
