@@ -4,22 +4,32 @@ import type {
   AckResult,
   ClientToServerEvents,
   InterServerEvents,
-  InputAction,
   ServerToClientEvents,
   SocketData,
 } from '@pelicant/shared';
 import type { RoomManager } from '../rooms/manager';
 import { RoomError } from '../rooms/errors';
 import {
+  KeyedSlidingWindowLimiter,
   SlidingWindowLimiter,
   resolveRateLimit,
   type RateLimitOverrides,
 } from './limits';
+import {
+  readCourse,
+  readCreate,
+  readInput,
+  readJoin,
+  readOutfit,
+  readReady,
+  readResume,
+  readRole,
+  type Parsed,
+} from './validate';
 
 type IO = Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 type GameSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
-const ACTIONS: InputAction[] = ['pedal', 'leanLeft', 'leanRight', 'jump'];
 const DEFAULT_MAX_CONNECTIONS = 600;
 
 export interface HandlerOptions {
@@ -33,19 +43,20 @@ export function registerHandlers(
   options: HandlerOptions = {},
 ): void {
   const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
-  let liveConnections = 0;
+  const connectLimit = new KeyedSlidingWindowLimiter(resolveRateLimit('connect', options.rateLimits));
 
-  // Socket.IO middleware runs before the connection event, so a rejected
-  // handshake never allocates room/session state.
+  // Middleware runs before the connection event. Count live namespace sockets
+  // instead of reserving a slot here: a handshake can still fail in a later
+  // middleware, and that path is not guaranteed to emit `disconnect`.
   io.use((socket, next) => {
-    if (liveConnections >= maxConnections) {
+    if (!connectLimit.allow(clientKey(socket))) {
+      next(new Error('rate_limited'));
+      return;
+    }
+    if (io.of('/').sockets.size >= maxConnections) {
       next(new Error('server_busy'));
       return;
     }
-    liveConnections += 1;
-    socket.once('disconnect', () => {
-      liveConnections = Math.max(0, liveConnections - 1);
-    });
     next();
   });
 
@@ -57,17 +68,17 @@ export function registerHandlers(
 
     socket.on('room:create', (payload, ack) => {
       if (!guard(ack, createLimit)) return;
-      respond(ack, () => manager.create(socket, payload.nickname));
+      handle(ack, readCreate(payload), (nickname) => manager.create(socket, nickname));
     });
 
     socket.on('room:join', (payload, ack) => {
       if (!guard(ack, joinLimit)) return;
-      respond(ack, () => manager.join(socket, payload.code, payload.nickname));
+      handle(ack, readJoin(payload), ({ code, nickname }) => manager.join(socket, code, nickname));
     });
 
     socket.on('session:resume', (payload, ack) => {
       if (!guard(ack, lifecycleLimit)) return;
-      respond(ack, () => manager.resume(socket, payload.token));
+      handle(ack, readResume(payload), (token) => manager.resume(socket, token));
     });
 
     socket.on('room:leave', (ack) => {
@@ -80,17 +91,17 @@ export function registerHandlers(
 
     socket.on('player:role', (payload, ack) => {
       if (!guard(ack, lifecycleLimit)) return;
-      respondVoid(ack, () => manager.setRole(socket.id, payload.role));
+      handleVoid(ack, readRole(payload), (role) => manager.setRole(socket.id, role));
     });
 
     socket.on('player:ready', (payload, ack) => {
       if (!guard(ack, lifecycleLimit)) return;
-      respondVoid(ack, () => manager.setReady(socket.id, payload.ready));
+      handleVoid(ack, readReady(payload), (ready) => manager.setReady(socket.id, ready));
     });
 
     socket.on('player:outfit', (payload, ack) => {
       if (!guard(ack, lifecycleLimit)) return;
-      respondVoid(ack, () => manager.setOutfit(socket.id, payload ?? {}));
+      handleVoid(ack, readOutfit(payload), (patch) => manager.setOutfit(socket.id, patch));
     });
 
     socket.on('game:start', (ack) => {
@@ -115,15 +126,14 @@ export function registerHandlers(
 
     socket.on('game:course', (payload, ack) => {
       if (!guard(ack, lifecycleLimit)) return;
-      respondVoid(ack, () => manager.selectCourse(socket.id, payload.courseId));
+      handleVoid(ack, readCourse(payload), (courseId) => manager.selectCourse(socket.id, courseId));
     });
 
     socket.on('game:input', (msg) => {
       if (!inputLimit.allow()) return;
-      if (!msg || !ACTIONS.includes(msg.action) ||
-        !Number.isSafeInteger(msg.seq) || msg.seq <= 0 ||
-        typeof msg.pressed !== 'boolean') return;
-      manager.input(socket.id, msg);
+      const parsed = readInput(msg);
+      if (!parsed.ok) return;
+      manager.input(socket.id, parsed.value);
     });
 
     socket.on('disconnect', () => {
@@ -132,10 +142,34 @@ export function registerHandlers(
   });
 }
 
+function clientKey(socket: GameSocket): string {
+  // Production sits behind a reverse proxy, so prefer the first forwarded hop.
+  // This is an abuse guardrail, not authentication.
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const first = header?.split(',')[0]?.trim();
+  return first || socket.handshake.address || 'unknown';
+}
+
 function guard(ack: unknown, limiter: SlidingWindowLimiter): boolean {
   if (limiter.allow()) return true;
   reply(ack, { ok: false, code: 'rate_limited', message: '请求过于频繁，请稍后再试' });
   return false;
+}
+
+function handle<P, T>(ack: unknown, parsed: Parsed<P>, fn: (value: P) => T): void {
+  if (!parsed.ok) {
+    reply(ack, { ok: false, code: 'bad_request', message: '请求格式不正确' });
+    return;
+  }
+  respond(ack, () => fn(parsed.value));
+}
+
+function handleVoid<P>(ack: unknown, parsed: Parsed<P>, fn: (value: P) => void): void {
+  handle(ack, parsed, (value) => {
+    fn(value);
+    return null;
+  });
 }
 
 function respond<T>(ack: unknown, fn: () => T): void {

@@ -18,6 +18,9 @@ const (
 	// Server shutdown must not let a handful of stalled clients hold the
 	// process open for one write timeout each.
 	closeWriteTimeout = 400 * time.Millisecond
+	// Whole shutdown budget. Connections are closed concurrently, so this is
+	// the total time a stalled client can add to process exit.
+	shutdownTimeout = 500 * time.Millisecond
 	// 15 fps keeps telnet bandwidth sane while still feeling alive. The
 	// simulation is time-based, so a slow client never changes physics.
 	frameInterval = time.Second / 15
@@ -62,6 +65,9 @@ type clientConn struct {
 	previous  []string
 	done      chan struct{}
 	closeOnce sync.Once
+	// writeMu serialises the render loop with shutdown. Each write also sets
+	// its own deadline, so the two paths cannot inherit each other's timeout.
+	writeMu sync.Mutex
 }
 
 // writeWithDeadline prevents one client that stops reading from pinning the
@@ -75,8 +81,16 @@ func writeWithDeadline(conn net.Conn, text string, timeout time.Duration) error 
 	return err
 }
 
+// send is the single write path for an established connection. Holding the
+// mutex means a shutdown frame can never interleave with a render frame.
+func (c *clientConn) send(text string, timeout time.Duration) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeWithDeadline(c.socket, text, timeout)
+}
+
 func (c *clientConn) write(text string) bool {
-	if err := writeWithDeadline(c.socket, text, writeTimeout); err != nil {
+	if err := c.send(text, writeTimeout); err != nil {
 		c.closeOnce.Do(func() { close(c.done) })
 		_ = c.socket.Close()
 		return false
@@ -197,10 +211,30 @@ func (s *TuiServer) Close() {
 		for _, listener := range s.listeners {
 			_ = listener.Close()
 		}
+
+		// Close connections concurrently so N slow clients cost one shutdown
+		// budget instead of N write timeouts. The wait below is capped, and
+		// force-closing any survivor unblocks a render write stuck in progress.
+		var writes sync.WaitGroup
 		for _, conn := range conns {
-			_ = writeWithDeadline(conn.socket, leaveScreen, closeWriteTimeout)
-			conn.closeOnce.Do(func() { close(conn.done) })
-			_ = conn.socket.Close()
+			writes.Add(1)
+			go func(c *clientConn) {
+				defer writes.Done()
+				c.shutdown()
+			}(conn)
+		}
+		done := make(chan struct{})
+		go func() {
+			writes.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(shutdownTimeout):
+			for _, conn := range conns {
+				_ = conn.socket.Close()
+			}
+			<-done
 		}
 	})
 
@@ -213,6 +247,14 @@ func (s *TuiServer) Close() {
 	case <-finished:
 	case <-time.After(time.Second):
 	}
+}
+
+// shutdown stops a rider's render loop, paints the leave screen through the
+// shared write path, then releases the socket.
+func (c *clientConn) shutdown() {
+	c.closeOnce.Do(func() { close(c.done) })
+	_ = c.send(leaveScreen, closeWriteTimeout)
+	_ = c.socket.Close()
 }
 
 func (s *TuiServer) remove(conn *clientConn) {

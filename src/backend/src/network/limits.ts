@@ -21,11 +21,59 @@ export class SlidingWindowLimiter {
   }
 }
 
+/** Sliding windows keyed by IP, shared across socket lifetimes. */
+export class KeyedSlidingWindowLimiter {
+  private readonly buckets = new Map<string, number[]>();
+  // Spoofed forwarding headers could otherwise create unbounded keys. Keep the
+  // map bounded and evict the oldest bucket when the cap is reached.
+  private readonly maxBuckets: number;
+
+  constructor(
+    private readonly limit: WindowLimit,
+    private readonly now: () => number = Date.now,
+    maxBuckets = 10_000,
+  ) {
+    this.maxBuckets = Math.max(1, maxBuckets);
+  }
+
+  allow(key: string): boolean {
+    const now = this.now();
+    const hits = this.buckets.get(key) ?? [];
+    const cutoff = now - this.limit.windowMs;
+    let keep = 0;
+    while (keep < hits.length && hits[keep] <= cutoff) keep += 1;
+    if (keep > 0) hits.splice(0, keep);
+    if (hits.length >= this.limit.max) {
+      this.buckets.set(key, hits);
+      return false;
+    }
+    if (!this.buckets.has(key) && this.buckets.size >= this.maxBuckets) {
+      this.evict(cutoff);
+    }
+    hits.push(now);
+    this.buckets.set(key, hits);
+    return true;
+  }
+
+  private evict(cutoff: number): void {
+    for (const [key, hits] of this.buckets) {
+      if (hits.length === 0 || hits[hits.length - 1] <= cutoff) this.buckets.delete(key);
+    }
+    let overflow = this.buckets.size - this.maxBuckets + 1;
+    for (const key of this.buckets.keys()) {
+      if (overflow <= 0) break;
+      this.buckets.delete(key);
+      overflow -= 1;
+    }
+  }
+}
+
 /**
  * The defaults are deliberately generous for a single player but strict enough
  * that a scripted socket cannot spin the room manager or the physics queue.
  */
 export const defaultRateLimits = {
+  connect: { max: 30, windowMs: 10_000 },
   create: { max: 4, windowMs: 10_000 },
   join: { max: 8, windowMs: 10_000 },
   lifecycle: { max: 30, windowMs: 10_000 },

@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -93,4 +94,38 @@ func TestClientWriteClosesDoneWhenThePeerIsGone(t *testing.T) {
 	default:
 		t.Fatal("a failed write must signal the connection to stop")
 	}
+}
+
+func TestCloseIsBoundedWhenWritesAreStalled(t *testing.T) {
+	server := &TuiServer{conns: make(map[*clientConn]struct{})}
+	peers := make([]net.Conn, 0, 4)
+	var writers sync.WaitGroup
+
+	for i := 0; i < 4; i++ {
+		socket, peer := net.Pipe()
+		conn := &clientConn{socket: socket, done: make(chan struct{})}
+		server.conns[conn] = struct{}{}
+		peers = append(peers, peer)
+
+		// Simulate a render write that grabbed the lock and then stalled on a
+		// client that never reads.
+		writers.Add(1)
+		go func(c *clientConn) {
+			defer writers.Done()
+			_ = c.write(strings.Repeat("x", 32))
+		}(conn)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	started := time.Now()
+	server.Close()
+	if elapsed := time.Since(started); elapsed > shutdownTimeout+time.Second {
+		t.Fatalf("Close waited too long for stalled writers: %v", elapsed)
+	}
+
+	for _, peer := range peers {
+		_ = peer.Close()
+	}
+	writers.Wait()
 }

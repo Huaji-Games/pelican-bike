@@ -24,6 +24,10 @@ function fakeManager() {
     create: 0,
     join: 0,
     input: [] as unknown[],
+    role: 0,
+    ready: 0,
+    outfit: 0,
+    course: 0,
   };
   const manager = {
     create: () => {
@@ -36,14 +40,22 @@ function fakeManager() {
     },
     resume: () => session,
     leave: () => {},
-    setRole: () => {},
-    setReady: () => {},
-    setOutfit: () => {},
+    setRole: () => {
+      calls.role += 1;
+    },
+    setReady: () => {
+      calls.ready += 1;
+    },
+    setOutfit: () => {
+      calls.outfit += 1;
+    },
     start: () => {},
     rematch: () => {},
     quit: () => {},
     next: () => {},
-    selectCourse: () => {},
+    selectCourse: () => {
+      calls.course += 1;
+    },
     input: (_id: string, msg: unknown) => {
       calls.input.push(msg);
     },
@@ -54,6 +66,7 @@ function fakeManager() {
 
 interface Harness {
   url: string;
+  io: any;
   calls: ReturnType<typeof fakeManager>['calls'];
   close: () => Promise<void>;
 }
@@ -72,6 +85,7 @@ async function startHarness(options: HandlerOptions = {}): Promise<Harness> {
 
   return {
     url: `http://127.0.0.1:${address.port}`,
+    io,
     calls,
     close: async () => {
       await new Promise<void>((resolve) => io.close(() => resolve()));
@@ -80,6 +94,20 @@ async function startHarness(options: HandlerOptions = {}): Promise<Harness> {
       }
     },
   };
+}
+
+function connectError(socket: ClientSocket, label: string): Promise<Error> {
+  return new Promise<Error>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), 1_000);
+    socket.once('connect', () => {
+      clearTimeout(timer);
+      reject(new Error(`${label}: the client should not have connected`));
+    });
+    socket.once('connect_error', (err) => {
+      clearTimeout(timer);
+      resolve(err);
+    });
+  });
 }
 
 async function connect(url: string): Promise<ClientSocket> {
@@ -191,17 +219,7 @@ test('the server refuses connections above the configured cap', async (t) => {
     forceNew: true,
     reconnection: false,
   });
-  const error = await new Promise<Error>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out waiting for the connection cap')), 1_000);
-    second.once('connect', () => {
-      clearTimeout(timer);
-      reject(new Error('the second client should not connect'));
-    });
-    second.once('connect_error', (err) => {
-      clearTimeout(timer);
-      resolve(err);
-    });
-  });
+  const error = await connectError(second, 'the connection cap');
   second.close();
   assert.match(error.message, /server_busy/);
 
@@ -209,4 +227,92 @@ test('the server refuses connections above the configured cap', async (t) => {
   await wait(50);
   const third = await connect(harness.url);
   third.close();
+});
+
+test('a rejected handshake does not consume a connection slot', async (t) => {
+  const harness = await startHarness({ maxConnections: 1 });
+  t.after(async () => {
+    await harness.close();
+  });
+
+  // A later middleware can still fail after our capacity check. That socket
+  // never joins the namespace, so the live count must not grow.
+  let rejectNext = true;
+  harness.io.use((_socket: any, next: any) => {
+    if (rejectNext) {
+      rejectNext = false;
+      next(new Error('handshake_rejected'));
+      return;
+    }
+    next();
+  });
+
+  const failing = createClient(harness.url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false,
+  });
+  const error = await connectError(failing, 'the rejected handshake');
+  failing.close();
+  assert.match(error.message, /handshake_rejected/);
+
+  const accepted = await connect(harness.url);
+  accepted.close();
+});
+
+test('connection attempts are rate limited per IP across sockets', async (t) => {
+  const harness = await startHarness({
+    maxConnections: 10,
+    rateLimits: { connect: { max: 2, windowMs: 10_000 } },
+  });
+  t.after(async () => {
+    await harness.close();
+  });
+
+  for (let i = 0; i < 2; i += 1) {
+    const socket = await connect(harness.url);
+    socket.close();
+  }
+  await wait(50);
+
+  const blocked = createClient(harness.url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false,
+  });
+  const error = await connectError(blocked, 'the per-IP connection limit');
+  blocked.close();
+  assert.match(error.message, /rate_limited/);
+});
+
+test('malformed payloads are rejected before they reach the manager', async (t) => {
+  const harness = await startHarness();
+  const socket = await connect(harness.url);
+  t.after(async () => {
+    socket.close();
+    await harness.close();
+  });
+
+  const badRole = await emitWithAck(socket, 'player:role', { role: 42 });
+  assert.equal(badRole.ok, false);
+  assert.equal(badRole.code, 'bad_request');
+
+  const badReady = await emitWithAck(socket, 'player:ready', { ready: 'yes' });
+  assert.equal(badReady.code, 'bad_request');
+
+  const badOutfit = await emitWithAck(socket, 'player:outfit', 'not an object');
+  assert.equal(badOutfit.code, 'bad_request');
+
+  const badCourse = await emitWithAck(socket, 'game:course', null);
+  assert.equal(badCourse.code, 'bad_request');
+
+  assert.deepEqual(
+    [harness.calls.role, harness.calls.ready, harness.calls.outfit, harness.calls.course],
+    [0, 0, 0, 0],
+  );
+
+  // A well-formed empty outfit is still a valid no-op payload.
+  const goodOutfit = await emitWithAck(socket, 'player:outfit', {});
+  assert.equal(goodOutfit.ok, true);
+  assert.equal(harness.calls.outfit, 1);
 });
