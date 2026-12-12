@@ -119,9 +119,11 @@
 
       <div class="divider"><span>更多</span></div>
 
-      <button class="btn secondary" type="button" use:press onclick={() => goto('/appearance')}>
-        外观
-      </button>
+      <div class="btn-box">
+        <button class="btn secondary" type="button" use:press onclick={() => goto('/appearance')}>
+          外观
+        </button>
+      </div>
     </section>
   </main>
 </div>
@@ -262,6 +264,14 @@
     }
   }
 
+  .btn-box {
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+  }
+
   .primary {
     background: var(--c-sky);
     color: var(--c-paper);
@@ -330,6 +340,10 @@
 
     .title {
       font-size: clamp(72px, 21vw, 168px);
+    }
+
+    .card {
+      transform: rotate(0);
     }
   }
 

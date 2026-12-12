@@ -8,6 +8,7 @@
   import { press } from '#lib/motion/actions.ts';
   import { getSocket } from '#lib/net/socket.ts';
   import { courseMap, finish, leaveRoom, nextCourse, rematch, room, sessionReady, snapshot } from '#lib/state/game.ts';
+  import { appearance, hydrateAppearance } from '#lib/state/appearance.ts';
   import { syncThemeColor } from '#lib/theme.ts';
   import { createViewport } from '#lib/ui/viewport.svelte.ts';
   import { shellSize, shellTransform } from '#lib/ui/viewport.ts';
@@ -62,6 +63,9 @@
     // Match the mobile browser chrome to the bright game sky.
     const restoreTheme = syncThemeColor('--c-theme-game');
     const stopViewport = viewport.start();
+    // The saved pick is what this client paints, so make sure it is loaded
+    // before the scene reads it out of the registry.
+    hydrateAppearance();
     return () => {
       stopViewport();
       restoreTheme();
@@ -137,6 +141,11 @@
           scene: [GameScene],
         });
         instance.registry.set('map', currentMap);
+        // Cosmetics are per-viewer: hand the scene this client's own outfit so
+        // it paints the rig locally instead of reading a combination off the
+        // snapshot. Reading it once at creation is enough - the pick is fixed
+        // before a match starts.
+        instance.registry.set('outfit', get(appearance));
         if (initial) instance.registry.set('snapshot', initial);
         game = instance;
         // Expose the running game for debugging and automated visual checks.

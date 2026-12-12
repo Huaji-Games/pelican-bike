@@ -2,16 +2,20 @@ import Phaser from 'phaser';
 import {
   findBikeOutfit,
   findPelicanOutfit,
+  normalizeOutfit,
+  outfitKey,
   type BikeSnapshot,
   type GameMap,
   type GameSnapshot,
-  type RoleOutfits,
+  type PlayerOutfit,
 } from '@pelicant/shared';
 import { getSocket } from '../net/socket';
 import { Scenery } from './Scenery';
 import { Chaser } from './Chaser';
 import { RegionalObstacles } from './RegionalObstacles';
 import { viewZoom } from '../ui/viewport';
+import { appearance } from '../state/appearance';
+import { get } from 'svelte/store';
 
 const C = {
   ink: 0x0f1e36,
@@ -79,15 +83,14 @@ function luminance(color: number): number {
 /**
  * Per-part colours for the pelican and the bike.
  *
- * There is one shared rig, so each part is painted by the player who drives it:
- * feathers and frame by the body player, flippers and rear wheel by the feet
- * player, beak and front wheel by the beak player. That way all three picks are
- * visible at once instead of one player's skin winning over the others. Dark
- * skins flip the outlines to a pale tint, otherwise a dark bird on a dark tyre
- * would lose its silhouette.
+ * Cosmetics are per-viewer: each rider picks one whole set (pelican + bike) on
+ * the home page, and this client paints the rig with it. The room never sends a
+ * combination to render, so what one player wears cannot change another's view.
+ * Dark skins flip the outlines to a pale tint, otherwise a dark bird on a dark
+ * tyre would lose its silhouette.
  */
 interface OutfitPalette {
-  /** Identity of the combination, reused as a texture-key suffix. */
+  /** Identity of the outfit set, reused as a texture-key suffix. */
   key: string;
   feather: number;
   featherDeep: number;
@@ -102,7 +105,7 @@ interface OutfitPalette {
   frontHub: number;
 }
 
-/** Textures baked per outfit combination; dropped when the combination changes. */
+/** Textures baked per outfit; dropped when the outfit changes. */
 const BIKE_TEXTURE_BASES = [
   'pelican-frame',
   'pelican-body',
@@ -114,35 +117,32 @@ const BIKE_TEXTURE_BASES = [
 /** Below this brightness an outline switches from ink to a lighter tint. */
 const DARK_SKIN = 0.22;
 
-function buildPalette(outfits: RoleOutfits | undefined): OutfitPalette {
-  const feet = findPelicanOutfit(outfits?.feet?.pelican);
-  const body = findPelicanOutfit(outfits?.body?.pelican);
-  const beakOutfit = findPelicanOutfit(outfits?.beak?.pelican);
-  const feetBike = findBikeOutfit(outfits?.feet?.bike);
-  const bodyBike = findBikeOutfit(outfits?.body?.bike);
-  const beakBike = findBikeOutfit(outfits?.beak?.bike);
+function buildPalette(outfit: PlayerOutfit | undefined): OutfitPalette {
+  const set = normalizeOutfit(outfit);
+  const bird = findPelicanOutfit(set.pelican);
+  const ride = findBikeOutfit(set.bike);
 
-  const feather = hexToInt(body.body);
-  const frame = hexToInt(bodyBike.body);
-  const beakBase = hexToInt(beakOutfit.accent);
+  const feather = hexToInt(bird.body);
+  const frame = hexToInt(ride.body);
+  const accent = hexToInt(bird.accent);
   const darkFeather = luminance(feather) < DARK_SKIN;
   const darkFrame = luminance(frame) < DARK_SKIN;
 
   return {
-    key: [feet.id, body.id, beakOutfit.id, feetBike.id, bodyBike.id, beakBike.id].join('.'),
+    key: outfitKey(set),
     feather,
     featherDeep: darkFeather ? shade(feather, 0.75) : C.ink,
     wing: darkFeather ? shade(feather, 0.42) : mix(feather, C.wing, 0.5),
     // Legs and beak keep a hint of the original amber: without it a white or
     // grey skin stops reading as a pelican.
-    leg: mix(hexToInt(feet.accent), C.beakDeep, 0.35),
-    beak: mix(beakBase, C.beak, 0.45),
-    beakLight: mix(shade(beakBase, 0.25), C.beakLight, 0.45),
-    beakDeep: mix(shade(beakBase, -0.35), C.beakDeep, 0.45),
+    leg: mix(accent, C.beakDeep, 0.35),
+    beak: mix(accent, C.beak, 0.45),
+    beakLight: mix(shade(accent, 0.25), C.beakLight, 0.45),
+    beakDeep: mix(shade(accent, -0.35), C.beakDeep, 0.45),
     frame,
     frameDeep: darkFrame ? shade(frame, 0.7) : C.ink,
-    rearHub: mix(hexToInt(feetBike.accent), C.skyDeep, 0.2),
-    frontHub: mix(hexToInt(beakBike.accent), C.skyDeep, 0.2),
+    rearHub: mix(hexToInt(ride.accent), C.skyDeep, 0.2),
+    frontHub: mix(hexToInt(ride.accent), C.skyDeep, 0.2),
   };
 }
 
@@ -221,7 +221,7 @@ export class GameScene extends Phaser.Scene {
   private bikeTexturesReady = false;
   /** Outfit combination the textures currently on disk were baked from. */
   private textureSuffix = '';
-  /** Colours for the current outfits; rebuilt only when the ids change. */
+  /** Colours for the local outfit; rebuilt only when the ids change. */
   private palette: OutfitPalette = buildPalette(undefined);
   private paletteKey = '';
   private bikeFrame: Phaser.GameObjects.Image | null = null;
@@ -507,13 +507,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Colours for the current outfit set.
+   * Colours for the local player's outfit.
    *
-   * Only rebuilt when the ids actually change: outfits are locked once the race
-   * starts, so this runs a couple of times per match rather than per frame.
+   * Read from the local appearance store, not from the snapshot: cosmetics are
+   * per-viewer, so each client paints the rig with its own pick and nobody sees
+   * another player's skin. Rebuilt only when the ids change, which is at most a
+   * couple of times per match.
    */
   private refreshPalette(): OutfitPalette {
-    const next = buildPalette(this.curr?.outfits);
+    const local = this.registry.get('outfit') as PlayerOutfit | undefined;
+    const next = buildPalette(local ?? get(appearance));
     if (next.key === this.paletteKey) return this.palette;
 
     // Drop the previous bake so a player cycling through skins in the lobby

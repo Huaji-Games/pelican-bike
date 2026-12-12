@@ -45,11 +45,10 @@ export interface PlayerOutfit {
 /**
  * The outfit worn by each co-op role.
  *
- * The bike is a single shared object, so its parts are painted by whoever owns
- * them: the frame and the feathers follow the body player, the legs and the rear
- * wheel follow the feet player, the beak and the front wheel follow the beak
- * player. That way all three picks are visible at once without the bike turning
- * into a patchwork nobody chose.
+ * Cosmetics are per-viewer, not per-seat: every player picks one whole set
+ * (pelican + bike) on the home page and sees their own rig painted with it. The
+ * room still carries all three so the lobby can show who is wearing what, even
+ * though the race itself only ever paints the local player's pick.
  */
 export type RoleOutfits = Record<Role, PlayerOutfit>;
 
@@ -91,6 +90,12 @@ export function sameOutfit(a: PlayerOutfit, b: PlayerOutfit): boolean {
   return a.pelican === b.pelican && a.bike === b.bike;
 }
 
+/** Stable identity for an outfit set, used as a texture-key suffix. */
+export function outfitKey(outfit: PlayerOutfit | null | undefined): string {
+  const set = normalizeOutfit(outfit);
+  return `${set.pelican}.${set.bike}`;
+}
+
 export function defaultRoleOutfits(): RoleOutfits {
   return {
     feet: { ...DEFAULT_OUTFIT },
@@ -99,7 +104,7 @@ export function defaultRoleOutfits(): RoleOutfits {
   };
 }
 
-/** Collapse the seated players into the per-role map the renderer wants. */
+/** Collapse the seated players into the per-role map the lobby previews. */
 export function roleOutfitsOf(
   entries: Iterable<{ role: Role | ''; outfit: PlayerOutfit }>,
 ): RoleOutfits {

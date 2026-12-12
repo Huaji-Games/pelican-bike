@@ -5,10 +5,13 @@
   let {
     outfits,
     selected,
+    orientation = 'vertical',
     onSelect,
   }: {
     outfits: readonly Outfit[];
     selected: string;
+    /** 'vertical' scrolls the strip up/down, 'horizontal' scrolls it left/right. */
+    orientation?: 'vertical' | 'horizontal';
     onSelect: (outfit: Outfit) => void;
   } = $props();
 
@@ -27,15 +30,31 @@
 
   const strip = $derived(Array.from({ length: REPEATS }, () => outfits).flat());
   const period = $derived(outfits.length * CELL);
+  const horizontal = $derived(orientation === 'horizontal');
 
+  /**
+   * Scroll offset that centres slot `index`.
+   *
+   * Vertical rails always show five cells, so the midpoint is fixed. A
+   * horizontal rail can be much wider than five cells, so it measures its own
+   * extent instead - otherwise the selected swatch would land off-centre.
+   */
   function centerFor(index: number): number {
-    return index * CELL - ((SLOTS - 1) * CELL) / 2;
+    const extent = horizontal
+      ? (viewport?.clientWidth ?? SLOTS * CELL)
+      : (viewport?.clientHeight ?? SLOTS * CELL);
+    return index * CELL - (extent - CELL) / 2;
   }
 
   function maxScroll(): number {
     const el = viewport;
-    const height = el?.clientHeight ?? SLOTS * CELL;
-    return strip.length * CELL - height;
+    // Vertical rails are sized by their height, horizontal ones by their width;
+    // both measure the scroll axis, so this stays a single expression.
+    const extent =
+      horizontal
+        ? (el?.clientWidth ?? SLOTS * CELL)
+        : (el?.clientHeight ?? SLOTS * CELL);
+    return strip.length * CELL - extent;
   }
 
   function clamp(value: number): number {
@@ -81,6 +100,8 @@
       event.preventDefault();
       const now = performance.now();
       if (now - lastWheel < WHEEL_COOLDOWN) return;
+      // Whichever axis the gesture carries, step along the strip's own axis: a
+      // horizontal rail should respond to a sideways swipe or a trackpad slider.
       const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
       if (delta === 0) return;
       lastWheel = now;
@@ -98,8 +119,13 @@
   }
 </script>
 
-<div class="rail" bind:this={viewport} use:wheel>
-  <div class="strip" style:transform={`translate3d(0, ${-offset}px, 0)`}>
+<div class="rail" class:horizontal bind:this={viewport} use:wheel>
+  <div
+    class="strip"
+    style:transform={horizontal
+      ? `translate3d(${-offset}px, 0, 0)`
+      : `translate3d(0, ${-offset}px, 0)`}
+  >
     {#each strip as outfit, i (i)}
       <div class="cell">
         <button
@@ -132,11 +158,23 @@
     overflow: hidden;
   }
 
+  /* Horizontal rail: same strip, turned on its side. The host element decides
+     its own width; only the scroll axis flips. */
+  .rail.horizontal {
+    height: 72px;
+    width: 100%;
+  }
+
   .strip {
     display: flex;
     flex-direction: column;
     align-items: center;
     will-change: transform;
+  }
+
+  .rail.horizontal .strip {
+    flex-direction: row;
+    align-items: center;
   }
 
   .cell {
@@ -145,6 +183,11 @@
     width: 100%;
     display: grid;
     place-items: center;
+  }
+
+  .rail.horizontal .cell {
+    width: 64px;
+    height: auto;
   }
 
   .thumb {

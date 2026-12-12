@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../src/backend/src/rooms/room';
-import { DEFAULT_OUTFIT, normalizeOutfit } from '../src/shared/src/outfits';
+import { DEFAULT_OUTFIT, normalizeOutfit, outfitKey } from '../src/shared/src/outfits';
 
 /**
  * Outfits are cosmetic, so the contract worth testing is the trip: a pick is
@@ -82,7 +82,9 @@ test('unknown outfit ids are refused', (t) => {
   }
 });
 
-test('the snapshot paints every role', (t) => {
+test('the snapshot reports every seat, for the lobby preview', (t) => {
+  // The race itself paints the local player's own set, but the room still
+  // carries all three so the lobby can show who is wearing what.
   const { room } = setup(t);
   room.setOutfit('p1', { bike: 'rose' });
   room.setOutfit('p3', { pelican: 'mint', bike: 'ink' });
@@ -112,4 +114,40 @@ test('normalizing never yields an id outside the catalog', () => {
   });
   assert.deepEqual(normalizeOutfit(null), DEFAULT_OUTFIT);
   assert.deepEqual(normalizeOutfit(undefined), DEFAULT_OUTFIT);
+});
+
+test('a pick made before joining still reaches the race snapshot', (t) => {
+  // The home page only stores a pick locally; the room starts every seat on the
+  // defaults, so the client has to announce it on entry. This is the whole
+  // point of the feature: what the player chose outside a room has to be what
+  // they see in game, not a silent revert to the default skin.
+  const { room } = setup(t);
+  room.setOutfit('p2', { pelican: 'coral', bike: 'rose' });
+  startRace(room);
+  const snap = room.snapshotWithActivity();
+  assert.deepEqual(snap.outfits?.body, { pelican: 'coral', bike: 'rose' });
+});
+
+test('announcing an outfit that is already the default is harmless', (t) => {
+  // The client pushes unconditionally on entry rather than only on a mismatch,
+  // so the no-op path has to stay safe.
+  const { room } = setup(t);
+  assert.doesNotThrow(() => room.setOutfit('p1', { ...DEFAULT_OUTFIT }));
+  startRace(room);
+  assert.deepEqual(room.snapshotWithActivity().outfits?.feet, DEFAULT_OUTFIT);
+});
+
+test('an outfit is one whole set, and its key identifies that set', () => {
+  // Cosmetics are chosen as a set (pelican + bike) on the home page, and the
+  // renderer keys its baked textures off exactly that pair. Two players who
+  // pick the same pelican but different bikes must bake differently, and the
+  // same pair must key the same so textures are reused rather than rebuilt.
+  const a = { pelican: 'mint', bike: 'rose' };
+  const b = { pelican: 'mint', bike: 'ice' };
+  assert.notEqual(outfitKey(a), outfitKey(b));
+  assert.equal(outfitKey(a), outfitKey({ ...a }), 'the same set must key the same');
+  assert.equal(outfitKey(a), 'mint.rose', 'the key is pelican.bike');
+  // An unknown id normalises rather than poisoning the key.
+  assert.equal(outfitKey({ pelican: 'nope', bike: 'rose' }), `${DEFAULT_OUTFIT.pelican}.rose`);
+  assert.equal(outfitKey(undefined), `${DEFAULT_OUTFIT.pelican}.${DEFAULT_OUTFIT.bike}`);
 });

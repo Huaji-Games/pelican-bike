@@ -12,7 +12,6 @@ import type {
 } from '@pelicant/shared';
 import { getSocket, request } from '#lib/net/socket.ts';
 import { appearance, hydrateAppearance } from './appearance.ts';
-import { sameOutfit } from '@pelicant/shared';
 
 const TOKEN_KEY = 'pelicant.token';
 
@@ -177,7 +176,10 @@ async function announceOutfit(view: RoomView): Promise<void> {
   announcedRoom = view.code;
   hydrateAppearance();
   const local = get(appearance);
-  if (sameOutfit(local, mine.outfit)) return;
+  // Always push on entry rather than only when the ids differ. The server starts
+  // every seat on the defaults, so a player who also happens to be wearing the
+  // default would otherwise never announce, and any other mismatch had to be
+  // discovered by a later broadcast.
   await pushOutfit(local);
 }
 
