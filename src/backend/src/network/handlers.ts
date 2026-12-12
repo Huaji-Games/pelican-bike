@@ -56,6 +56,10 @@ export function registerHandlers(io: IO, manager: RoomManager): void {
       respondVoid(ack, () => manager.rematch(socket.id));
     });
 
+    socket.on('game:quit', (ack) => {
+      respondVoid(ack, () => manager.quit(socket.id));
+    });
+
     socket.on('game:next', (ack) => {
       respondVoid(ack, () => manager.next(socket.id));
     });

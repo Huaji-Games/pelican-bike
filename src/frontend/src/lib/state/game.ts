@@ -213,6 +213,17 @@ export async function rematch(): Promise<void> {
   await resetToLobby((ack) => getSocket().emit('game:rematch', ack));
 }
 
+/**
+ * Leave the current match and go back to the lobby, keeping the seat.
+ *
+ * This is what the in-game exit button means: riders want out of the race, not
+ * out of the team. `leaveRoom` is still there for the real "quit the room"
+ * action on the lobby screen.
+ */
+export async function quitMatch(): Promise<void> {
+  await resetToLobby((ack) => getSocket().emit('game:quit', ack));
+}
+
 /** Advance the ladder after a win: the room picks the next course. */
 export async function nextCourse(): Promise<void> {
   await resetToLobby((ack) => getSocket().emit('game:next', ack));

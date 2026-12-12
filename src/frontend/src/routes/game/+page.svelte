@@ -130,10 +130,12 @@
           parent,
           transparent: true,
           scale: {
-            mode: Phaser.Scale.RESIZE,
-            // Phaser reads its own canvas size, which lives inside the rotated
-            // shell: use the logical size, not window.innerWidth/innerHeight,
-            // or the scene would render sideways and be clipped on a phone.
+            // NONE, not RESIZE. RESIZE makes Phaser poll the parent element and
+            // adopt its size, and on a rotated phone that parent rect is the
+            // portrait footprint - so it kept measuring 390x844 and rendering
+            // the whole scene squashed. With NONE this component owns the size
+            // outright and pushes it through `scale.resize` on every change.
+            mode: Phaser.Scale.NONE,
             width: startSize.width,
             height: startSize.height,
           },
@@ -182,7 +184,12 @@
 
 <div class="game-shell" class:rotated style:--shell-w="{shell.width}px" style:--shell-h="{shell.height}px" style:transform={transform}>
   <div class="game-page" class:touch-ui={view.isPhone}>
-    <div class="game-canvas" bind:this={container}></div>
+    <div
+      class="game-canvas"
+      bind:this={container}
+      style:width="{shell.width}px"
+      style:height="{shell.height}px"
+    ></div>
 
     {#if mapError}
       <div class="game-error">

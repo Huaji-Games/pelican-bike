@@ -143,11 +143,19 @@
 
 <style lang="scss">
   .result-overlay {
-    position: fixed;
+    /* Absolute, for the same reason as the gesture surface: a rotated shell is
+       its own containing block, and fixed would lay this out against the tall
+       portrait viewport instead. */
+    position: absolute;
     inset: 0;
     z-index: 60;
-    display: grid;
-    place-items: center;
+    /* Scrolls rather than centring, so a card taller than a short landscape
+       phone can still be read to the bottom. `place-items: center` alone would
+       clip both ends and leave the action buttons unreachable. */
+    display: flex;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: 20px;
     /* Dims the scene without hiding it — the game stays readable behind the card. */
     background:
@@ -179,6 +187,11 @@
   .result-card {
     position: relative;
     width: min(520px, 100%);
+    /* `margin: auto` inside a scrolling flex container centres the card while it
+       fits and stops clipping when it does not: auto margins collapse to zero at
+       the overflow edges instead of pushing content out of reach. */
+    margin: auto;
+    flex: 0 0 auto;
     padding: clamp(24px, 4vw, 34px);
     border: 1px solid var(--c-edge);
     border-radius: 16px;

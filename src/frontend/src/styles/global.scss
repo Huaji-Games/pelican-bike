@@ -198,7 +198,12 @@ a {
 /* ---------- game (transparent Phaser canvas over a CSS sky) ---------- */
 
 .game-page {
-  position: fixed;
+  /* Absolute, not fixed: the shell is rotated on a portrait phone, and a fixed
+     element ignores its parent and lays itself out against the device viewport.
+     That made the page the tall portrait size while Phaser's canvas was the
+     logical landscape size, so the rotation squashed everything - wheels drew as
+     vertical ovals. Absolute keeps the page inside the shell's logical box. */
+  position: absolute;
   inset: 0;
   overflow: hidden;
   background:
@@ -220,8 +225,14 @@ a {
 }
 
 .game-canvas {
+  /* Sized explicitly by the page from the logical shell size, not stretched to
+     the parent. Phaser's RESIZE mode measures this element, so letting it fill
+     a rotated shell's parent means it measures the portrait footprint and
+     renders at the wrong aspect ratio - the whole scene comes out squashed. */
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  overflow: hidden;
 
   canvas {
     display: block;
@@ -624,6 +635,12 @@ a {
 
 .controls {
   pointer-events: auto;
+  /* Pinned to the bottom-right of the HUD. The component now sits directly under
+     `.hud` (so the touch surface is not clipped by the bottom bar), which means
+     it no longer inherits that bar's flex placement - it has to place itself. */
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
   display: flex;
   gap: 12px;
   align-items: flex-end;
@@ -755,12 +772,12 @@ a {
   }
 
   .hud-top {
-    /* Rider card left, exit right, course strip centred on the *screen* rather
-       than on the gap between the two. The card and the button are different
-       widths, so a three-column grid put the strip visibly right of centre. */
-    position: relative;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'rider actions';
+    /* Rider card left, exit right, course strip in the gap between them. A
+       strip centred on the screen overlaps the card and the button on a narrow
+       phone, and floating it over them hides the course behind a bar; sitting it
+       between the two corner controls keeps it out of the way. */
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'rider track actions';
     gap: 8px;
     align-items: center;
   }
@@ -772,11 +789,9 @@ a {
   }
 
   .track-strip {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: min(52%, 460px);
+    grid-area: track;
+    justify-self: stretch;
+    width: 100%;
     min-width: 0;
     padding: 6px 12px;
   }

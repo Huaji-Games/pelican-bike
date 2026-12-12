@@ -75,3 +75,26 @@ test('a finished match reports the furthest progress, not the respawned position
   assert.equal(events.find((e) => e[0]==='game:finish')?.[1].progress, furthest,
     'dying must not erase the progress the team actually reached');
 });
+
+test('quitting mid-race returns to the lobby and keeps the seat', t => {
+  // The in-game exit button must not drop the player from the team: they asked
+  // to leave the match, not to leave the room.
+  const { room, start } = setup(t); start();
+  assert.equal(room.view().phase, 'playing');
+
+  room.quit('p1');
+
+  const view = room.view();
+  assert.equal(view.phase, 'lobby', 'the room must fall back to the lobby');
+  assert.equal(view.players.length, 3, 'the seat must survive the quit');
+  assert.equal(view.players.find((p: any) => p.id === 'p1')?.role, 'feet', 'and so must the role');
+});
+
+test('quitting from the lobby is a harmless no-op', t => {
+  // The same button is reachable via a restored session, so the already-in-lobby
+  // path has to be safe rather than throwing.
+  const { room } = setup(t);
+  assert.doesNotThrow(() => room.quit('p1'));
+  assert.equal(room.view().phase, 'lobby');
+  assert.equal(room.view().players.length, 3);
+});

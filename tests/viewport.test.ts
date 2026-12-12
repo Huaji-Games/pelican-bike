@@ -60,6 +60,20 @@ test('the rotation transform puts the box back on screen', () => {
   assert.equal(shellTransform(classifyViewport(844, 390)), undefined);
 });
 
+test('the logical shell box is the device footprint once turned', () => {
+  // The box is laid out long x short and then turned 90 degrees, so its
+  // on-screen footprint is short x long - exactly the device. If the box and the
+  // canvas disagree, everything drawn inside is stretched: the wheels come out
+  // as ellipses.
+  for (const [w, h] of [[390, 844], [375, 667], [412, 915]] as const) {
+    const info = classifyViewport(w, h);
+    assert.equal(info.mode, 'rotated');
+    const size = shellSize(info);
+    assert.equal(size.width, h, 'logical width must be the long edge');
+    assert.equal(size.height, w, 'logical height must be the short edge');
+  }
+});
+
 test('the edge helpers are symmetric', () => {
   assert.equal(longEdge(390, 844), 844);
   assert.equal(longEdge(844, 390), 844);

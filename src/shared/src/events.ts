@@ -35,6 +35,14 @@ export interface ClientToServerEvents {
   'player:outfit': (payload: { pelican?: string; bike?: string }, ack: Ack<null>) => void;
   'game:start': (ack: Ack<null>) => void;
   'game:rematch': (ack: Ack<null>) => void;
+  /**
+   * Leave the current match and drop back to the lobby, keeping the seat.
+   *
+   * The in-game exit button used to call `room:leave`, which gives up the seat
+   * and returns to the home page. Riders overwhelmingly mean "back to the room",
+   * not "quit the team", so this keeps them seated and ready to go again.
+   */
+  'game:quit': (ack: Ack<null>) => void;
   /** Advance to the course after the one just won. */
   'game:next': (ack: Ack<null>) => void;
   /** Pick any course in the ladder (open while the ladder is being tested). */

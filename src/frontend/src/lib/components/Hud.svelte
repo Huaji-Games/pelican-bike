@@ -5,9 +5,9 @@
     countdown,
     connected,
     courseMap,
-    leaveRoom,
     leavingRoom,
     me,
+    quitMatch,
     room,
     snapshot,
   } from '#lib/state/game.ts';
@@ -79,13 +79,21 @@
     return activity.body !== 0;
   }
 
+  /**
+   * Leave the match, not the team.
+   *
+   * The button used to call `leaveRoom`, which gave up the seat and went to the
+   * home page - a rider who just wanted out of a bad run lost their place. Now
+   * it returns to the lobby with the role intact; the room's own leave button is
+   * still what gives up the seat.
+   */
   async function quit(): Promise<void> {
     if ($leavingRoom) return;
     leavingRoom.set(true);
     try {
-      await goto('/');
+      await quitMatch();
+      await goto('/lobby');
     } finally {
-      await leaveRoom();
       leavingRoom.set(false);
     }
   }
@@ -234,9 +242,14 @@
           {/each}
         </div>
       </div>
-
-      <Controls role={role} canJump={bike?.canJump ?? false} disabled={currentRoom.phase !== 'playing' || !$connected} {jumpLabel} {touch} {rotated} {onAction} />
     </div>
+
+    <!-- Controls live directly under `.hud`, not inside `.hud-bottom`. The touch
+         gesture surface is a full-bleed overlay, and any positioned ancestor
+         between it and `.game-page` would clip it to that ancestor's box - the
+         bottom bar in this case, which is exactly the "controls squeezed into a
+         strip at the bottom" bug. -->
+    <Controls role={role} canJump={bike?.canJump ?? false} disabled={currentRoom.phase !== 'playing' || !$connected} {jumpLabel} {touch} {rotated} {onAction} />
 
     {#if currentRoom.phase === 'countdown'}
       <div class="countdown-overlay">

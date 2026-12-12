@@ -149,6 +149,31 @@ function buildPalette(outfit: PlayerOutfit | undefined): OutfitPalette {
 const WHEEL_RADIUS = 24;
 const WHEEL_BASE = 110;
 
+/* ------------------------------ camera anchor ------------------------------
+ *
+ * Where the bike sits inside the visible area, as a fraction of it.
+ *
+ *   X = 0.36 -> bike is 36% of the way across, 64% of the course is ahead
+ *   X = 0.50 -> bike is dead centre, an equal amount ahead and behind
+ *
+ * A phone runs the camera zoomed out (see viewZoom), so the *same* fraction
+ * shows far less ground behind the rider than on a desktop. That is why the two
+ * values differ: the phone one is further right, i.e. the bike sits closer to
+ * the middle of what the player sees.
+ *
+ * Tweak these two numbers and nothing else. Raise the X value to pull the view
+ * backwards (more ground behind the bike, less ahead); lower it to push the view
+ * forward (see further ahead). Y works the same way vertically: a larger value
+ * puts the bike lower on the screen and shows more sky.
+ */
+/** Anchor X for a desktop-sized canvas (zoom = 1). */
+const ANCHOR_X_DESKTOP = 0.36;
+/** Anchor X for a phone (zoom < 1), kept nearer the centre. */
+const ANCHOR_X_MOBILE = 0.25;
+/** Anchor Y for both. Larger = bike lower on screen = more sky above. */
+const ANCHOR_Y = 0.40;
+/* -------------------------------------------------------------------------- */
+
 // Pelican rig. The neck is drawn from the shoulder to the head, so NECK_TIP_*
 // controls how long it looks; NECK_STRETCH is how far the jab animation pulls
 // the head up. LEAN_* scale the body sway driven by the body player's posture,
@@ -329,12 +354,14 @@ export class GameScene extends Phaser.Scene {
 
     // Camera framing is expressed in *visible world units*, which are the canvas
     // size divided by the zoom. At zoom 1 on a desktop that is the same as
-    // before; on a phone the zoom is below 1, so more course fits and the bike
-    // sits at the same fraction of the screen rather than filling it.
+    // before; on a phone the zoom is below 1, so more course fits.
     const viewW = cam.width / cam.zoom;
     const viewH = cam.height / cam.zoom;
-    const targetX = pose.x - viewW * 0.36;
-    const targetY = pose.y - viewH * 0.56;
+    // Where the bike sits across the screen. See ANCHOR_* at the top of the file:
+    // these are the only two numbers to touch when the framing feels wrong.
+    const aheadFraction = cam.zoom < 1 ? ANCHOR_X_MOBILE : ANCHOR_X_DESKTOP;
+    const targetX = pose.x - viewW * aheadFraction;
+    const targetY = pose.y - viewH * ANCHOR_Y;
     const maxX = Math.max(0, this.map.finishX + 900 - viewW);
     cam.scrollX += (Phaser.Math.Clamp(targetX, 0, maxX) - cam.scrollX) * 0.12;
     cam.scrollY += (Phaser.Math.Clamp(targetY, -360, 760) - cam.scrollY) * 0.08;

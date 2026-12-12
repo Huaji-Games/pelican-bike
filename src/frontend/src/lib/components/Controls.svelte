@@ -417,7 +417,10 @@ const showHint = $derived(!!tutorialLine && !hintDismissed && !disabled);
 <style lang="scss">
   .gesture {
     pointer-events: auto;
-    position: fixed;
+    /* Absolute so it fills the rotated shell's logical box. Fixed would ignore
+       the shell and cover the device viewport instead, which on a phone is the
+       wrong shape and lands the gesture halves either side of the real screen. */
+    position: absolute;
     inset: 0;
     /* Below the HUD. The HUD sits at z-index 1 and its buttons must stay on top
        of this full-bleed surface, otherwise the exit button is covered and can
@@ -492,7 +495,7 @@ const showHint = $derived(!!tutorialLine && !hintDismissed && !disabled);
   /* ---------- first-run hint ---------- */
   .hint-scrim {
     pointer-events: none;
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 6;
     display: grid;

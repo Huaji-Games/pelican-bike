@@ -152,6 +152,12 @@ export class RoomManager {
     room.rematch(session.playerId);
   }
 
+  /** Leave the match, keep the seat, land back in the lobby. */
+  quit(socketId: string): void {
+    const { room, session } = this.lookup(socketId);
+    room.quit(session.playerId);
+  }
+
   next(socketId: string): void {
     const { room, session } = this.lookup(socketId);
     room.nextCourse(session.playerId);

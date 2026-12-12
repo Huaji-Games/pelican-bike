@@ -287,6 +287,21 @@ export class Room {
   }
 
   /**
+   * Leave the current match and return to the lobby without giving up the seat.
+   *
+   * Valid from any phase: a rider who wants out mid-race should land back in the
+   * room with their role intact, not be dropped from the team. An unfinished
+   * match is aborted so the other riders are not left driving a half-live run.
+   */
+  quit(playerId: string): void {
+    if (!this.members.has(playerId)) fail('not_in_room', '你不在房间中');
+    if (this.phase === 'playing' || this.phase === 'countdown') {
+      this.endMatch('abort', 'player_left');
+    }
+    this.toLobby();
+  }
+
+  /**
    * Advance the ladder. Only valid after a win; the room returns to the lobby
    * with the next course selected so the host can start it again.
    */
