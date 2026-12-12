@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,16 @@ func readLang(raw string) Lang {
 
 func main() {
 	log.SetFlags(0)
+
+	// `--check` lets deployments prove the binary matches the target CPU and
+	// can actually be executed before PM2 replaces a running game with it.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--check", "-check", "--version", "-version":
+			fmt.Printf("pelicant-tui (%s/%s)\n", runtime.GOOS, runtime.GOARCH)
+			return
+		}
+	}
 
 	port, err := readPort(os.Getenv("TUI_PORT"))
 	if err != nil {

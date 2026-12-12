@@ -10,7 +10,7 @@
 
 ## 本地运行
 
-环境要求：**Node.js 22+**、**pnpm 12.8.1**（可用 `corepack enable` 自动匹配），以及 **Go 1.26+**（仅终端跑酷模式使用）。
+环境要求：**Node.js 22+**、**pnpm 12.8.1**（可用 `corepack enable` 自动匹配），以及 **Go 1.26+**（仅在本地开发或手动构建终端跑酷模式时需要）。
 
 ```bash
 pnpm install
@@ -42,7 +42,7 @@ pm2 startOrReload ecosystem.config.cjs --update-env
 pm2 save
 ```
 
-[`ecosystem.config.cjs`](ecosystem.config.cjs) 会启动网页服务（默认 `3210`）与终端服务（默认 `2333`）。终端服务是 `pnpm build` 生成的 Go 单二进制 `src/tui/dist/pelicant-tui`，由 PM2 直接拉起。启动后可通过 `curl http://127.0.0.1:3210/api/health` 检查状态。
+[`ecosystem.config.cjs`](ecosystem.config.cjs) 会启动网页服务（默认 `3210`）与终端服务（默认 `2333`）。终端服务是 `pnpm build` 生成的 Go 单二进制 `src/tui/dist/pelicant-tui`，由 PM2 直接拉起；CI 会同时构建 linux/amd64 与 linux/arm64 版本，部署时按服务器 CPU 自动选择，服务器本身无需安装 Go。启动后可通过 `curl http://127.0.0.1:3210/api/health` 检查状态。
 
 对外访问推荐使用 **Caddy** 做反向代理，自动配置 HTTPS 且原生支持 WebSocket：
 
@@ -56,7 +56,7 @@ game.example.com {
 
 ### GitHub Actions 自动部署
 
-仓库已包含 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推送到 `main` 分支会自动完成测试、构建、`rsync` 上传并重载 PM2。工作流会安装 Go 并在 CI 中交叉编译 Linux 版 TUI 二进制。在仓库 `Settings → Secrets and variables → Actions` 配置以下参数即可：
+仓库已包含 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)，推送到 `main` 分支会自动完成测试、构建、`rsync` 上传并重载 PM2。工作流会安装 Go，在 CI 中同时交叉编译 linux/amd64 与 linux/arm64 的 TUI 二进制，并在部署时按服务器架构自动选用。在仓库 `Settings → Secrets and variables → Actions` 配置以下参数即可：
 
 - **Secrets**：`DEPLOY_HOST`、`DEPLOY_USER`、`SSH_PRIVATE_KEY`（必填）；`SSH_KNOWN_HOSTS`、`SSH_PORT`（可选，默认 `22`）
 - **Variables**：`DEPLOY_PATH`（必填，需为本游戏专用的绝对路径，`rsync --delete` 会清理多余文件）；`DEPLOY_PORT`（默认 `3210`）、`DEPLOY_HOST_BIND`（默认 `127.0.0.1`）、`TUI_PORT`（默认 `2333`）、`TUI_HOST_BIND`（默认 `0.0.0.0`）、`TUI_LANG`（`zh` / `en`，默认 `zh`）

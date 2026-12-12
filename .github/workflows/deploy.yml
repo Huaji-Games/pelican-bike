@@ -71,7 +71,14 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: linux
           GOARCH: amd64
-        run: pnpm build
+        run: |
+          pnpm build
+          # Cheap VPS plans come in both x86 and ARM flavours. Ship a static
+          # binary for each and let the deploy step pick the native one, so the
+          # server never needs a Go toolchain installed.
+          cp src/tui/dist/pelicant-tui src/tui/dist/pelicant-tui-linux-amd64
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+            go build -C src/tui -trimpath -o dist/pelicant-tui-linux-arm64 .
 
       - name: Configure SSH
         env:
@@ -179,7 +186,27 @@ jobs:
           if ! command -v pm2 >/dev/null 2>&1; then
             npm install -g pm2
           fi
-          test -x src/tui/dist/pelicant-tui
+
+          # Pick the binary that matches the server CPU and prove it starts
+          # before touching PM2. A failed pre-flight must not stop the
+          # currently running game.
+          case "$(uname -m)" in
+            x86_64|amd64) TUI_ARCH=amd64 ;;
+            aarch64|arm64) TUI_ARCH=arm64 ;;
+            *)
+              echo "Unsupported server architecture: $(uname -sm)" >&2
+              exit 1
+              ;;
+          esac
+          TUI_SOURCE="src/tui/dist/pelicant-tui-linux-${TUI_ARCH}"
+          test -x "${TUI_SOURCE}"
+          install -m 755 "${TUI_SOURCE}" src/tui/dist/pelicant-tui
+          if ! TUI_CHECK="$(src/tui/dist/pelicant-tui --check 2>&1)"; then
+            echo "TUI binary failed to start on $(uname -sm): ${TUI_CHECK}" >&2
+            exit 1
+          fi
+          echo "TUI binary: ${TUI_CHECK} on $(uname -sm)"
+
           # `pm2 startOrReload` keeps the old script path when an app already
           # exists, so a changed entrypoint (dist/index.js -> dist/pelicant-tui)
           # would keep crash-looping. Recreate just the TUI app; the web app
@@ -193,17 +220,43 @@ jobs:
           pm2 save >/dev/null 2>&1
 
           # Wait for both the web server and the telnet game to accept traffic.
-          for attempt in $(seq 1 15); do
-            if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" \
-              && node -e "const net = require('node:net'); const socket = net.connect(Number(process.env.TUI_PORT), '127.0.0.1', () => { socket.end(); process.exit(0); }); socket.setTimeout(1000, () => { socket.destroy(); process.exit(1); }); socket.on('error', () => process.exit(1));"; then
+          # Probe them separately so a failure reports which one is down.
+          web_ok=0
+          tui_ok=0
+          for attempt in $(seq 1 30); do
+            if node -e "fetch('http://127.0.0.1:${APP_PORT}/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then
+              web_ok=1
+            else
+              web_ok=0
+            fi
+            if node -e "const net = require('node:net'); const socket = net.connect(Number(process.env.TUI_PORT), '127.0.0.1', () => { socket.end(); process.exit(0); }); socket.setTimeout(1000, () => { socket.destroy(); process.exit(1); }); socket.on('error', () => process.exit(1));"; then
+              tui_ok=1
+            else
+              tui_ok=0
+            fi
+            if [ "${web_ok}" = 1 ] && [ "${tui_ok}" = 1 ]; then
               echo "Health checks passed (web ${APP_PORT}, telnet ${TUI_PORT})"
               exit 0
             fi
             sleep 1
           done
 
-          # Do not dump application logs here: this workflow runs in a public
-          # repository. Inspect them over SSH with `pm2 logs`.
-          echo "Health checks failed (web ${APP_PORT}, telnet ${TUI_PORT}). Check 'pm2 logs pelicant' and 'pm2 logs pelicant-tui' on the server." >&2
+          # Keep public Actions logs free of application output, but print the
+          # facts needed to diagnose a failed rollout: which service is down,
+          # PM2's view of the TUI process, and the last TUI startup lines with
+          # the deployment path masked.
+          echo "Health checks failed (web ${APP_PORT}=${web_ok}, telnet ${TUI_PORT}=${tui_ok}) on $(uname -sm)" >&2
+          pm2 jlist 2>/dev/null | node -e '
+            let raw = "";
+            process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
+              try {
+                for (const app of JSON.parse(raw)) {
+                  console.log(`  ${app.name}: ${app.pm2_env.status}, restarts=${app.pm2_env.restart_time}, exit=${app.pm2_env.exit_code}`);
+                }
+              } catch {}
+            });
+          ' >&2 || true
+          tail -n 20 "$HOME/.pm2/logs/pelicant-tui-error.log" 2>/dev/null \
+            | sed "s#${DEPLOY_PATH}#<deploy>#g" >&2 || true
           exit 1
           REMOTE
