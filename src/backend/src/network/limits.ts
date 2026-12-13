@@ -69,15 +69,19 @@ export class KeyedSlidingWindowLimiter {
 }
 
 /**
- * The defaults are deliberately generous for a single player but strict enough
- * that a scripted socket cannot spin the room manager or the physics queue.
+ * These defaults are intentionally very generous: normal play never comes
+ * close, but a scripted socket still cannot spin the room manager forever.
+ * Raise them here if a legitimate client ever hits `rate_limited`.
  */
 export const defaultRateLimits = {
-  connect: { max: 30, windowMs: 10_000 },
-  create: { max: 4, windowMs: 10_000 },
-  join: { max: 8, windowMs: 10_000 },
-  lifecycle: { max: 30, windowMs: 10_000 },
-  input: { max: 120, windowMs: 1_000 },
+  // 300 handshakes/s per client key. A reverse proxy that does not forward
+  // X-Forwarded-For makes every rider share one key, so keep this high.
+  connect: { max: 3000, windowMs: 10_000 },
+  create: { max: 300, windowMs: 10_000 },
+  join: { max: 600, windowMs: 10_000 },
+  lifecycle: { max: 3000, windowMs: 10_000 },
+  // 40 input events per frame at 60 fps.
+  input: { max: 2400, windowMs: 1_000 },
 } satisfies Record<string, WindowLimit>;
 
 export type RateLimitName = keyof typeof defaultRateLimits;
