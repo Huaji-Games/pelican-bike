@@ -115,6 +115,10 @@ jobs:
           # the workspace manifests pnpm needs. Sources, tests, docs and dev
           # tooling stay in git. rsync never deletes excluded paths on the
           # receiver, so already-present files need a one-time manual clean.
+          #
+          # Keep the docs assets exclusion anchored to the repo root: an
+          # unanchored `assets/` also matches `src/frontend/dist/assets`,
+          # which holds the BGM and game art and must ship.
           rsync -az --delete \
             --exclude='.git/' \
             --exclude='.github/' \
@@ -124,7 +128,7 @@ jobs:
             --exclude='.env.*' \
             --exclude='*.log' \
             --exclude='logs/' \
-            --exclude='assets/' \
+            --exclude='/assets/' \
             --exclude='product/' \
             --exclude='scripts/' \
             --exclude='tests/' \
