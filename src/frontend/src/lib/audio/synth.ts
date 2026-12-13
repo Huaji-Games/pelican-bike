@@ -1,10 +1,11 @@
 /**
  * The only WebAudio context in the app.
  *
- * The repo ships no audio files and there is no asset pipeline worth adding for
- * a handful of blips, so the music and every effect are generated here in code.
- * Two buses hang off the master gain - one for music, one for effects - so the
- * two can be muted independently.
+ * The music bus may carry a recorded track, but every sound effect (and the
+ * menu loop) is generated here in code rather than shipped as a file, so there
+ * is no asset pipeline to maintain for a handful of blips. Two buses hang off
+ * the master gain - one for music, one for effects - so the two can be muted
+ * independently.
  *
  * Nothing is created until the browser has seen a real gesture: an AudioContext
  * built before that starts suspended and stays silent no matter how many notes
