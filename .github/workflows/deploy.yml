@@ -80,6 +80,11 @@ jobs:
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
             go build -C src/tui -trimpath -o dist/pelicant-tui-linux-arm64 .
 
+      - name: Precompress immutable frontend assets
+        run: |
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y zstd)
+          bash scripts/precompress.sh src/frontend/dist/_app/immutable
+
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
@@ -119,7 +124,7 @@ jobs:
           # Keep the docs assets exclusion anchored to the repo root: an
           # unanchored `assets/` also matches `src/frontend/dist/assets`,
           # which holds the BGM and game art and must ship.
-          rsync -az --delete \
+          rsync -az --delay-updates --delete-after \
             --exclude='.git/' \
             --exclude='.github/' \
             --exclude='.svelte-kit/' \
